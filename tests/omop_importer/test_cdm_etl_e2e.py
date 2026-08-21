@@ -15,6 +15,9 @@ from dphe_db_pipeline.omop_importer import cdm
 from dphe_db_pipeline.omop_importer.cdm import concepts
 from dphe_db_pipeline.omop_importer.cdm.build import build_cdm
 from dphe_db_pipeline.omop_importer.cdm.vocabulary import load_vocabulary
+from dphe_db_pipeline.omop_importer.etl.ids import IdAllocator
+from dphe_db_pipeline.omop_importer.etl.notes import build_notes
+from dphe_db_pipeline.omop_importer.etl.person import build_person
 from dphe_db_pipeline.omop_importer.etl.pipeline import run_etl
 
 _NOTE_TEXT = "Patient has metastatic disease."  # 'metastatic' spans [12:22]
@@ -166,6 +169,46 @@ def test_build_cdm_orchestrates_full_rebuild(pg_database_url: str, tmp_path: Pat
         ).fetchone()[0]
         assert fk > 0
         assert conn.execute("SELECT count(*) FROM omop.note_nlp").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_note_nlp_lexical_variant_is_truncated_to_cdm_limit(pg_database_url: str) -> None:
+    """A mention span longer than varchar(250) must not break the insert."""
+    conn = pg.connect(pg_database_url)
+    try:
+        cdm.reset_omop(conn)
+        cdm.apply_ddl(conn)
+        conn.execute(
+            "CREATE TABLE lookup.calculated_patient_data ("
+            "person_id text PRIMARY KEY, gender text, race text, ethnicity text, date_of_birth date)"
+        )
+        conn.execute(
+            "INSERT INTO lookup.calculated_patient_data VALUES "
+            "('fake_patient1','female','white',NULL,'1960-04-01')"
+        )
+        long_text = "x" * 400
+        doc = {
+            "id": "fake_patient1_26062026160543_D_1", "name": "d", "type": "t",
+            "date": "201001231045", "text": long_text,
+            "mentions": [{"begin": 0, "end": 400, "id": "fake_patient1_26062026160543_M_1",
+                          "classUri": "X", "negated": False, "historic": False}],
+        }
+        conn.execute(
+            "CREATE TABLE deepphe.files (filename text PRIMARY KEY, content bytea NOT NULL, encoding text NOT NULL DEFAULT 'raw')"
+        )
+        conn.execute(
+            "INSERT INTO deepphe.files (filename, content, encoding) VALUES (%s, %s, 'raw')",
+            ("fake_patient1_26062026160543_D_1_Doc.json", json.dumps(doc).encode("utf-8")),
+        )
+        conn.commit()
+
+        allocator = IdAllocator(conn)
+        build_person(conn, allocator)
+        build_notes(conn, allocator)
+
+        lexical = conn.execute("SELECT lexical_variant FROM omop.note_nlp").fetchone()[0]
+        assert len(lexical) == 250  # truncated to the CDM varchar(250) limit
     finally:
         conn.close()
 

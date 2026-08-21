@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _SNIPPET_PAD = 40
 _SNIPPET_MAX = 250
+_LEXICAL_MAX = 250  # note_nlp.lexical_variant is varchar(250) in the CDM
 
 # Document id shape: "<patient>_<14-digit processing stamp>_D_<n>".
 _DOC_ID_RE = re.compile(r"^(?P<patient>.+?)_(?P<stamp>\d{14})_D_\d+$")
@@ -161,6 +162,8 @@ def build_notes(
                 offset = None
             if not lexical:
                 lexical = str(mention.get("classUri") or "UNKNOWN")
+            # CDM lexical_variant is varchar(250); keep the extracted term within the limit.
+            lexical = lexical[:_LEXICAL_MAX]
 
             note_nlp_id = allocator.allocate(ids.NOTE_NLP, str(mention.get("id") or f"{doc_id}:{begin}:{end}"))
             conn.execute(
