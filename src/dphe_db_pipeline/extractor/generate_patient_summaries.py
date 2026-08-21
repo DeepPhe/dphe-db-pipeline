@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate per-patient structured summaries from the grouped SQLite tables.
+Generate per-patient structured summaries from the grouped PostgreSQL tables.
 
 Reads:
   - patient_id_mapping     (sequential_id <-> patient_id)
@@ -24,9 +24,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sqlite3
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from dphe_db_pipeline.extractor.patient_summaries.bitmap_index import (
     preload_attributes,
@@ -41,6 +41,7 @@ from dphe_db_pipeline.extractor.patient_summaries.models import (
     _hit_to_dict,
 )
 from dphe_db_pipeline.extractor.patient_summaries.postprocess import dedup_and_merge
+from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, connect, table_exists
 
 logger = logging.getLogger(__name__)
 
@@ -49,24 +50,21 @@ logger = logging.getLogger(__name__)
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _load_patient_id_mapping(conn: sqlite3.Connection) -> dict[int, str]:
+def _load_patient_id_mapping(conn: Any) -> dict[int, str]:
     """Return {sequential_id: patient_id} from patient_id_mapping."""
     mapping: dict[int, str] = {}
-    cur = conn.execute("SELECT sequential_id, patient_id FROM patient_id_mapping")
+    cur = conn.execute("SELECT sequential_id, patient_id FROM deepphe.patient_id_mapping")
     for seq_id, patient_id in cur:
         mapping[int(seq_id)] = str(patient_id)
     return mapping
 
 
-def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
-    cur = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-    )
-    return cur.fetchone() is not None
+def _table_exists(conn: Any, table: str) -> bool:
+    return table_exists(conn, table, schema=DEEPPHE_SCHEMA)
 
 
 def _try_load_demographics(
-    conn: sqlite3.Connection,
+    conn: Any,
 ) -> dict[int, dict[str, str | None]]:
     """Load demographics, returning empty dict if tables are absent."""
     required = ["omop_age_at_dx", "omop_gender", "omop_race", "omop_ethnicity", "omop_cancers"]
@@ -85,9 +83,9 @@ def _try_load_demographics(
 
 
 def _try_preload(
-    conn: sqlite3.Connection,
+    conn: Any,
     table: str,
-    loader: Callable[[sqlite3.Connection], list[IndexedRow]],
+    loader: Callable[[Any], list[IndexedRow]],
 ) -> list[IndexedRow]:
     """Preload a bitmap index table, returning empty list if absent."""
     if not _table_exists(conn, table):
@@ -132,7 +130,7 @@ def build_summary(
 
 
 def generate_patient_summaries(
-    db_path: Path,
+    database_url: str | None,
     output_path: Path,
 ) -> int:
     """
@@ -141,15 +139,14 @@ def generate_patient_summaries(
     Returns:
         Number of patients written.
     """
-    logger.info("Connecting to database: %s", db_path)
-    conn = sqlite3.connect(str(db_path))
+    logger.info("Connecting to PostgreSQL")
+    conn = connect(database_url)
 
     try:
         if not _table_exists(conn, "patient_id_mapping"):
             logger.error(
-                "patient_id_mapping table not found in %s. "
+                "patient_id_mapping table not found in deepphe. "
                 "Run import_parsed_data.py first.",
-                db_path,
             )
             return 0
 
@@ -199,7 +196,7 @@ def generate_patient_summaries(
 # ---------------------------------------------------------------------------
 
 def main() -> int:
-    from dphe_db_pipeline.paths import DEFAULT_COMPRESSED_DB, DEFAULT_EXTRACTION_DATA_DIR
+    from dphe_db_pipeline.paths import DEFAULT_EXTRACTION_DATA_DIR
 
     logging.basicConfig(
         level=logging.INFO,
@@ -210,14 +207,9 @@ def main() -> int:
     default_out = DEFAULT_EXTRACTION_DATA_DIR / "patient_summaries.jsonl"
 
     parser = argparse.ArgumentParser(
-        description="Generate per-patient summaries from grouped SQLite tables."
+        description="Generate per-patient summaries from grouped PostgreSQL tables."
     )
-    parser.add_argument(
-        "--database",
-        type=Path,
-        default=DEFAULT_COMPRESSED_DB,
-        help=f"Path to the compressed DeepPhe SQLite database (default: {DEFAULT_COMPRESSED_DB}).",
-    )
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
     parser.add_argument(
         "--output",
         type=Path,
@@ -226,14 +218,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    db_path: Path = args.database.resolve()
     output_path: Path = args.output.resolve()
 
-    if not db_path.exists():
-        logger.error("Database not found: %s", db_path)
-        return 1
-
-    written = generate_patient_summaries(db_path, output_path)
+    written = generate_patient_summaries(args.database_url, output_path)
     return 0 if written > 0 else 1
 
 

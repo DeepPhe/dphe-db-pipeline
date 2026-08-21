@@ -1,8 +1,16 @@
 import os
-import sqlite3
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
+
+from dphe_db_pipeline.postgres import (
+    LOOKUP_SCHEMA,
+    connect,
+    get_database_url,
+    mask_database_url,
+    table_ref,
+)
 
 _IMPORTER_DIR = Path(__file__).resolve().parents[1]
 
@@ -13,29 +21,29 @@ DEST_DIR = os.getenv("EXPORT_DIR", "output/exported")
 os.makedirs(DEST_DIR, exist_ok=True)
 
 
-def _open_sqlite(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+def _open_postgres(database_url: str):
+    """Open the configured PostgreSQL database."""
+    return connect(database_url)
 
 
 def export_table(config, table_name, filename, column_names, delimiter):
-    """Export aggregated column data from SQLite to a delimited file."""
-    db_path = config['SQLITE_DB_PATH']
-    with _open_sqlite(db_path) as conn:
+    """Export aggregated column data from PostgreSQL to a delimited file."""
+    database_url = config['DATABASE_URL']
+    with _open_postgres(database_url) as conn:
         cursor = conn.cursor()
         output_file = os.path.join(DEST_DIR, filename)
         with open(output_file, 'w') as file:
             file.write(f"COL{delimiter}VAL{delimiter}PERSON_IDS\n")
 
             for column_name in column_names:
+                column_ref = f'"{column_name.lower()}"'
+                person_id_ref = '"person_id"'
                 deciles = column_name == "AGE_AT_DX"
                 print(f"Processing column: {column_name}")
                 query = (
-                    f"SELECT `{column_name}`, PERSON_ID FROM `{table_name}` "
-                    f"WHERE `{column_name}` IS NOT NULL "
-                    f"ORDER BY `{column_name}`, PERSON_ID"
+                    f"SELECT {column_ref}, {person_id_ref} FROM {table_ref(table_name, LOOKUP_SCHEMA)} "
+                    f"WHERE {column_ref} IS NOT NULL "
+                    f"ORDER BY {column_ref}, {person_id_ref}"
                 )
                 cursor.execute(query)
 
@@ -76,16 +84,16 @@ def export_table(config, table_name, filename, column_names, delimiter):
 
 def export_query(config, query, filename, delimiter=','):
     """
-    Export the results of an SQL query from SQLite to a delimited file.
+    Export the results of an SQL query from PostgreSQL to a delimited file.
 
     Args:
-        config (dict): Must contain 'SQLITE_DB_PATH'.
-        query (str): SQL query to execute against the SQLite database.
+        config (dict): Must contain 'DATABASE_URL'.
+        query (str): SQL query to execute against the PostgreSQL database.
         filename (str): Output filename (placed in DEST_DIR).
         delimiter (str): Column delimiter for the output file.
     """
-    db_path = config['SQLITE_DB_PATH']
-    with _open_sqlite(db_path) as conn:
+    database_url = config['DATABASE_URL']
+    with _open_postgres(database_url) as conn:
         cursor = conn.cursor()
         output_file = os.path.join(DEST_DIR, filename)
 
@@ -138,13 +146,15 @@ def run_csv_export(config):
         export_query(config=config, query=sql_query, filename=csv_filename, delimiter=delimiter)
 
 
-def load_config(required_keys=None) -> dict:
+def load_config(required_keys=None) -> dict[str, Any]:
     if required_keys is None:
-        required_keys = ['SQLITE_DB_PATH']
+        required_keys = ['DATABASE_URL']
 
     config = {key: os.getenv(key) or '' for key in required_keys}
+    if 'DATABASE_URL' in required_keys:
+        config['DATABASE_URL'] = get_database_url(config.get('DATABASE_URL'))
 
-    missing_keys = [k for k, v in config.items() if not v]
+    missing_keys = [key for key, value in config.items() if not value]
     if missing_keys:
         raise ValueError(
             f"Missing required environment variables: {', '.join(missing_keys)}. "
@@ -160,7 +170,7 @@ def main():
         print(f"Creating export directory: {DEST_DIR}")
         os.makedirs(DEST_DIR, exist_ok=True)
 
-    print(f"Exporting from SQLite: {config['SQLITE_DB_PATH']}")
+    print(f"Exporting from PostgreSQL: {mask_database_url(config['DATABASE_URL'])}")
     print(f"Export destination: {DEST_DIR}")
 
     run_csv_export(config)

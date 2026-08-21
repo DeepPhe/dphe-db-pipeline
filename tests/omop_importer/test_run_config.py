@@ -1,12 +1,11 @@
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dphe_db_pipeline.omop_importer import run
 
@@ -50,14 +49,19 @@ class RunConfigTests(unittest.TestCase):
         self.assertEqual(tasks_config, {"before_update": {}, "after_update": {}})
 
     def test_load_config_rejects_invalid_source_type(self) -> None:
-        with patch.dict(os.environ, {"SOURCE_TYPE": "bogus", "SQLITE_DB_PATH": "test.sqlite3"}, clear=True):
+        with patch.dict(os.environ, {"SOURCE_TYPE": "bogus"}, clear=True):
             with self.assertRaises(ValueError):
                 run.load_config()
+
+    def test_load_config_rejects_legacy_sqlite_path(self) -> None:
+        with patch.dict(os.environ, {"SOURCE_TYPE": "json", "SQLITE_DB_PATH": "test.sqlite3"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "SQLITE_DB_PATH"):
+                run.load_config(json_source_path="patients.json")
 
     def test_load_config_json_requires_json_source_path(self) -> None:
         with patch.dict(
             os.environ,
-            {"SOURCE_TYPE": "json", "SQLITE_DB_PATH": "test.sqlite3"},
+            {"SOURCE_TYPE": "json"},
             clear=True,
         ):
             with self.assertRaises(ValueError):
@@ -68,7 +72,6 @@ class RunConfigTests(unittest.TestCase):
             os.environ,
             {
                 "SOURCE_TYPE": "json",
-                "SQLITE_DB_PATH": "test.sqlite3",
                 "JSON_SOURCE_PATH": "patients.json",
             },
             clear=True,
@@ -82,7 +85,7 @@ class RunConfigTests(unittest.TestCase):
     def test_load_config_csv_requires_source_dir(self) -> None:
         with patch.dict(
             os.environ,
-            {"SOURCE_TYPE": "csv", "SQLITE_DB_PATH": "test.sqlite3"},
+            {"SOURCE_TYPE": "csv"},
             clear=True,
         ):
             with self.assertRaisesRegex(ValueError, "SOURCE_DIR"):
@@ -93,7 +96,6 @@ class RunConfigTests(unittest.TestCase):
             os.environ,
             {
                 "SOURCE_TYPE": "csv",
-                "SQLITE_DB_PATH": "test.sqlite3",
                 "SOURCE_DIR": "/tmp/source",
             },
             clear=True,
@@ -106,7 +108,7 @@ class RunConfigTests(unittest.TestCase):
     def test_load_config_csv_accepts_source_dir_override(self) -> None:
         with patch.dict(
             os.environ,
-            {"SOURCE_TYPE": "csv", "SQLITE_DB_PATH": "test.sqlite3"},
+            {"SOURCE_TYPE": "csv"},
             clear=True,
         ):
             config = run.load_config(source_dir="/tmp/source")
@@ -119,7 +121,6 @@ class RunConfigTests(unittest.TestCase):
             os.environ,
             {
                 "SOURCE_TYPE": "mysql",
-                "SQLITE_DB_PATH": "test.sqlite3",
                 "MYSQL_HOST": "127.0.0.1",
                 "MYSQL_PORT": "3306",
                 "MYSQL_USER": "user",
@@ -136,7 +137,7 @@ class RunConfigTests(unittest.TestCase):
             with open(env_path, "w", encoding="utf-8") as handle:
                 handle.write(
                     "SOURCE_TYPE=json\n"
-                    "SQLITE_DB_PATH=test.sqlite3\n"
+                    "DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe\n"
                     "JSON_SOURCE_PATH=patients.json\n"
                 )
 
@@ -149,67 +150,38 @@ class RunConfigTests(unittest.TestCase):
             with open(env_path, "w", encoding="utf-8") as handle:
                 handle.write(
                     "SOURCE_TYPE=csv\n"
-                    "SQLITE_DB_PATH=test.sqlite3\n"
+                    "DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe\n"
                 )
 
             with temporary_cwd(tmp_dir):
                 self.assertFalse(run.check_env())
 
-    def test_open_sqlite_sets_expected_pragmas(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = os.path.join(tmp_dir, "pragma-test.sqlite3")
-            conn = run._open_sqlite(db_path)
-            cur = conn.cursor()
-            cur.execute("PRAGMA foreign_keys")
-            foreign_keys = cur.fetchone()[0]
-            cur.execute("PRAGMA journal_mode")
-            journal_mode = cur.fetchone()[0]
-            cur.execute("PRAGMA busy_timeout")
-            busy_timeout = cur.fetchone()[0]
-            conn.close()
-
-        self.assertEqual(foreign_keys, 1)
-        self.assertEqual(str(journal_mode).lower(), "wal")
-        self.assertEqual(busy_timeout, 30000)
-
     def test_run_csv_import_raises_when_worker_reports_failure(self) -> None:
-        class FakePool:
-            def __init__(self, processes: int) -> None:
-                self.processes = processes
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, exc_type, exc, tb) -> None:
-                return None
-
-            def map(self, worker_func, csv_files):
-                return [(csv_files[0], False, "Error processing bad.csv: boom")]
-
-        with patch("dphe_db_pipeline.omop_importer.run.mp.Pool", FakePool):
+        conn = MagicMock()
+        cursor = MagicMock()
+        with patch("dphe_db_pipeline.omop_importer.run.process_csv_file", side_effect=RuntimeError("boom")):
             with self.assertRaisesRegex(RuntimeError, "CSV import failed"):
-                run.run_csv_import(["bad.csv"], {"SQLITE_DB_PATH": "unused.sqlite3"})
+                run.run_csv_import(["bad.csv"], {"DATABASE_URL": "postgresql://example"}, cursor, conn)
 
     def test_main_json_mode_calls_json_import_and_skips_source_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             config_path = os.path.join(tmp_dir, "omop-config.js")
-            db_path = os.path.join(tmp_dir, "main-test.sqlite3")
             json_path = os.path.join(tmp_dir, "patients.json")
             with open(config_path, "w", encoding="utf-8") as handle:
                 handle.write("export default {};\n")
             with open(json_path, "w", encoding="utf-8") as handle:
                 json.dump({"patients": []}, handle)
 
-            conn_one = sqlite3.connect(db_path)
-            conn_two = sqlite3.connect(db_path)
+            fake_conn = MagicMock()
+            fake_conn.cursor.side_effect = [MagicMock(), MagicMock(), MagicMock()]
 
             with patch.object(sys, "argv", ["run.py", "--omop-config", config_path, "--source-type", "json"]), \
                 patch("dphe_db_pipeline.omop_importer.run.load_config", return_value={
                     "SOURCE_TYPE": "json",
-                    "SQLITE_DB_PATH": db_path,
+                    "DATABASE_URL": "postgresql://example",
                     "JSON_SOURCE_PATH": json_path,
                 }), \
-                patch("dphe_db_pipeline.omop_importer.run._open_sqlite", side_effect=[conn_one, conn_two]), \
+                patch("dphe_db_pipeline.omop_importer.run._open_postgres", return_value=fake_conn), \
                 patch("dphe_db_pipeline.omop_importer.run.drop_table") as mock_drop_table, \
                 patch("dphe_db_pipeline.omop_importer.run.run_json_import") as mock_run_json_import, \
                 patch("dphe_db_pipeline.omop_importer.run.change_column_types") as mock_change_column_types, \

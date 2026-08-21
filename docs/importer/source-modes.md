@@ -8,9 +8,9 @@ expects, see [OMOP input format](../formats/omop-input.md).
 
 | Mode | Purpose | Required settings | Result |
 |---|---|---|---|
-| `csv` | Import source tables from flat files | `SOURCE_DIR`, `SQLITE_DB_PATH` | Source tables + lookup tables + calculated tables |
-| `mysql` | Copy source tables from MySQL into SQLite | `MYSQL_*`, `SQLITE_DB_PATH` | Source tables + lookup tables + calculated tables |
-| `json` | Import demographics directly to calculated tables | `JSON_SOURCE_PATH`, `SQLITE_DB_PATH` | Calculated tables only |
+| `csv` | Import source tables from flat files | `SOURCE_DIR`, `DATABASE_URL` | `omop` source tables + `lookup` tables |
+| `mysql` | Copy source tables from MySQL into PostgreSQL | `MYSQL_*`, `DATABASE_URL` | `omop` source tables + `lookup` tables |
+| `json` | Import demographics directly to calculated tables | `JSON_SOURCE_PATH`, `DATABASE_URL` | `lookup` calculated tables only |
 
 ## `csv`
 
@@ -23,7 +23,7 @@ Use this when you have a directory of source CSV files that correspond to expect
 ```dotenv
 SOURCE_TYPE=csv
 SOURCE_DIR=/path/to/csvs
-SQLITE_DB_PATH=output/databases/individual/omop.sqlite3
+DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe
 ```
 
 For one-off CLI runs, `--source-dir /path/to/csvs` can be used instead of setting
@@ -31,7 +31,7 @@ For one-off CLI runs, `--source-dir /path/to/csvs` can be used instead of settin
 
 ### What happens
 
-- All CSV files in `SOURCE_DIR` are loaded into SQLite
+- All CSV files in `SOURCE_DIR` are loaded into the PostgreSQL `omop` schema
 - The config-driven pipeline runs against those imported source tables
 - Calculated tables and lookup tables are rebuilt
 
@@ -53,7 +53,7 @@ Use this when source data already exists in MySQL and you want to read it withou
 
 ```dotenv
 SOURCE_TYPE=mysql
-SQLITE_DB_PATH=output/databases/individual/omop.sqlite3
+DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe
 MYSQL_HOST=127.0.0.1
 MYSQL_PORT=3306
 MYSQL_USER=youruser
@@ -66,14 +66,14 @@ MYSQL_DATABASE=omop
 - The importer connects to MySQL
 - It discovers source tables with `SHOW TABLES`
 - It reads each table using `SELECT`
-- It recreates those tables in SQLite
-- The rest of the pipeline runs entirely in SQLite
+- It recreates those tables in the PostgreSQL `omop` schema
+- The rest of the pipeline runs in PostgreSQL
 
 ### Notes
 
 - MySQL is read-only
 - The MySQL user only needs `SELECT` privileges
-- `MYSQL_DATABASE=omop` is shown as a legacy example database name; the importer writes to the OMOP SQLite DB configured by `SQLITE_DB_PATH`.
+- `MYSQL_DATABASE=omop` names the MySQL source database. The importer writes copied tables to PostgreSQL via `DATABASE_URL`.
 
 ## `json`
 
@@ -86,7 +86,7 @@ Use this when you have a patient demographics JSON file and you only need patien
 ```dotenv
 SOURCE_TYPE=json
 JSON_SOURCE_PATH=/path/to/patient_demographics.json
-SQLITE_DB_PATH=output/databases/individual/omop.sqlite3
+DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe
 ```
 
 The bundled example JSON lives at

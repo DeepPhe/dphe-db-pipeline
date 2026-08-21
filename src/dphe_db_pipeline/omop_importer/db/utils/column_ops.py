@@ -1,183 +1,67 @@
-import sqlite3
-from typing import Any
+from __future__ import annotations
+
+from dphe_db_pipeline.postgres import (
+    column_exists as pg_column_exists,
+)
+from dphe_db_pipeline.postgres import (
+    column_type as pg_column_type,
+)
+from dphe_db_pipeline.postgres import (
+    default_sql,
+    quote_ident,
+    sql_type,
+    table_ref,
+)
 
 from .query_utils import execute_query
 
-# ---------------------------------------------------------------------------
-# Dialect helpers (kept local so this file works immediately)
-# ---------------------------------------------------------------------------
 
-def _is_sqlite(conn) -> bool:
-    return isinstance(conn, sqlite3.Connection)
+def _qualify(schema: str | None, table: str) -> str:
+    return table_ref(table, schema)
 
 
-def _placeholder(conn) -> str:
-    return "?" if _is_sqlite(conn) else "%s"
+def _blank_to_null_expr(column_sql: str) -> str:
+    return f"NULLIF(BTRIM({column_sql}::text), '')"
 
 
-def _strip_schema_for_sqlite(table_name: str) -> str:
-    """
-    SQLite doesn't support db.schema.table notation in the same way MySQL does.
-    If a schema-qualified table name is passed, use the last segment.
-    """
-    if "." in table_name:
-        return table_name.split(".")[-1]
-    return table_name
+def _cast_expr(column_sql: str, destination_type: str) -> str:
+    pg_type = sql_type(destination_type)
+    cleaned = _blank_to_null_expr(column_sql)
+    if pg_type == "date":
+        return f"{cleaned}::date"
+    if pg_type in {"integer", "bigint", "smallint"}:
+        return f"{cleaned}::{pg_type}"
+    return f"{column_sql}::{pg_type}"
 
 
-def _quote_ident(name: str) -> str:
-    # Consistent identifier quoting across SQLite/MySQL for simple identifiers.
-    # (Backticks work in both for this use case.)
-    return f"`{name}`"
+def _concat_ws_dash(cols: list[str], table_alias: str = "s") -> str:
+    return "CONCAT_WS('-', " + ", ".join(
+        f"{table_alias}.{quote_ident(col)}" for col in cols
+    ) + ")"
 
 
-def _qualify_table(conn, schema: str | None, table: str) -> str:
-    table = _strip_schema_for_sqlite(table) if _is_sqlite(conn) else table
-    if _is_sqlite(conn) or not schema:
-        return _quote_ident(table)
-    return f"{_quote_ident(schema)}.{_quote_ident(table)}"
+def get_column_type(cursor, conn, table_name, column_name, schema: str | None = None):
+    """Return the PostgreSQL data type for a column, or None if absent."""
+    return pg_column_type(conn, table_name, column_name, schema)
 
 
-def _normalize_default_sql(dest_default: Any) -> str:
-    """
-    Convert mapping default value into SQL literal.
-    Preserves SQL NULL and CURRENT_TIMESTAMP-style literals when appropriate.
-    """
-    if dest_default is None:
-        return "NULL"
-
-    if not isinstance(dest_default, str):
-        # numeric / bool etc
-        return str(dest_default)
-
-    raw = dest_default.strip()
-    upper = raw.upper()
-
-    if upper in {"NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME"}:
-        return upper
-
-    # numeric strings should not be quoted
-    try:
-        float(raw)
-        return raw
-    except ValueError:
-        pass
-
-    escaped = raw.replace("'", "''")
-    return f"'{escaped}'"
-
-
-def _safe_sqlite_temp_table_name(base: str = "temp_agg") -> str:
-    # deterministic and compatible
-    return f"{base}"
-
-
-def _sqlite_concat_ws_dash(cols: list[str], table_alias: str = "s") -> str:
-    """
-    Emulate CONCAT_WS('-', ...) in SQLite.
-    We only call this when all source columns are non-null/non-empty.
-    """
-    if not cols:
-        return "NULL"
-    expr = f"{table_alias}.{_quote_ident(cols[0])}"
-    for col in cols[1:]:
-        expr = f"({expr} || '-' || {table_alias}.{_quote_ident(col)})"
-    return expr
-
-
-def _table_exists(cursor, conn, table_name: str) -> bool:
-    if _is_sqlite(conn):
-        t = _strip_schema_for_sqlite(table_name)
-        cursor.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1;",
-            (t,),
-        )
-        return cursor.fetchone() is not None
-    else:
-        # MySQL will error if schema-qualified in SHOW TABLES LIKE; keep simple
-        cursor.execute(f"SHOW TABLES LIKE '{table_name}';")
-        return cursor.fetchone() is not None
-
-
-# ---------------------------------------------------------------------------
-# Column metadata helpers
-# ---------------------------------------------------------------------------
-
-def get_column_type(cursor, conn, table_name, column_name):
-    """
-    Get the current data type of a column in a table.
-
-    Returns:
-        str | None
-    """
-    if _is_sqlite(conn):
-        table_name = _strip_schema_for_sqlite(table_name)
-        cursor.execute(f"PRAGMA table_info({_quote_ident(table_name)});")
-        for row in cursor.fetchall():
-            # PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
-            if row[1] == column_name:
-                return row[2]
-        return None
-
-    query = f"SHOW COLUMNS FROM {_quote_ident(table_name)} WHERE Field = '{column_name}';"
-    cursor.execute(query)
-    result = cursor.fetchone()
-    return result[1] if result else None
-
-
-def change_column_type(cursor, conn, table_name, column_name, new_type, commit=False):
-    """
-    Change a column type.
-    SQLite implementation rebuilds the table.
-    """
-    if _is_sqlite(conn):
-        table_name = _strip_schema_for_sqlite(table_name)
-
-        cursor.execute(f"PRAGMA table_info({_quote_ident(table_name)});")
-        columns = cursor.fetchall()
-        if not columns:
-            raise RuntimeError(f"Table not found: {table_name}")
-
-        new_table = f"{table_name}_new"
-
-        column_defs = []
-        col_names = []
-        for col in columns:
-            col_name = col[1]
-            col_type = new_type if col_name == column_name else (col[2] or "TEXT")
-            not_null = "NOT NULL" if col[3] == 1 else ""
-            default = ""
-            if col[4] is not None:
-                # PRAGMA dflt_value is already SQL literal in SQLite metadata
-                default = f"DEFAULT {col[4]}"
-            pk = "PRIMARY KEY" if col[5] == 1 else ""
-            column_defs.append(
-                " ".join(part for part in [f"{_quote_ident(col_name)}", col_type, not_null, default, pk] if part)
-            )
-            col_names.append(_quote_ident(col_name))
-
-        create_sql = f"CREATE TABLE {_quote_ident(new_table)} ({', '.join(column_defs)});"
-        cursor.execute(create_sql)
-
-        cols_csv = ", ".join(col_names)
-        cursor.execute(
-            f"INSERT INTO {_quote_ident(new_table)} ({cols_csv}) "
-            f"SELECT {cols_csv} FROM {_quote_ident(table_name)};"
-        )
-        cursor.execute(f"DROP TABLE {_quote_ident(table_name)};")
-        cursor.execute(f"ALTER TABLE {_quote_ident(new_table)} RENAME TO {_quote_ident(table_name)};")
-
-        if commit:
-            conn.commit()
-        return
-
-    query = f"ALTER TABLE {_quote_ident(table_name)} MODIFY COLUMN {_quote_ident(column_name)} {new_type};"
+def change_column_type(
+    cursor,
+    conn,
+    table_name,
+    column_name,
+    new_type,
+    commit=False,
+    schema: str | None = None,
+):
+    """Change a PostgreSQL column type using explicit casts for text imports."""
+    q_table = _qualify(schema, table_name)
+    q_col = quote_ident(column_name)
+    pg_type = sql_type(new_type)
+    using_expr = _cast_expr(q_col, pg_type)
+    query = f"ALTER TABLE {q_table} ALTER COLUMN {q_col} TYPE {pg_type} USING {using_expr};"
     execute_query(cursor, conn, query, commit)
 
-
-# ---------------------------------------------------------------------------
-# Column creation helpers
-# ---------------------------------------------------------------------------
 
 def create_destination_column(cursor, conn, mapping):
     """
@@ -194,91 +78,46 @@ def create_destination_column(cursor, conn, mapping):
     dest_nullable = mapping.get("destination_column_nullable", "YES")
     dest_index = mapping.get("destination_column_index", "NO")
 
-    # SQLite ignores schema qualification
-    if column_exists(cursor, conn, dest_table, dest_column):
-        print(f"Column '{dest_column}' already exists in table '{dest_table}'.")
-        return
-
-    table_sql = _qualify_table(conn, dest_schema, dest_table)
-    default_sql = _normalize_default_sql(dest_default)
-    nullability = "NULL" if str(dest_nullable).upper() == "YES" else "NOT NULL"
-
-    # SQLite supports only limited ALTER TABLE ADD COLUMN constraints, but this is okay.
-    if _is_sqlite(conn):
-        alter_sql = (
-            f"ALTER TABLE {table_sql} "
-            f"ADD COLUMN {_quote_ident(dest_column)} {dest_type} {nullability} DEFAULT {default_sql};"
-        )
-    else:
-        alter_sql = (
-            f"ALTER TABLE {table_sql} "
-            f"ADD COLUMN {_quote_ident(dest_column)} {dest_type} DEFAULT {default_sql} {nullability};"
-        )
-
-    print(f"Creating column with SQL: {alter_sql}")
-    cursor.execute(alter_sql)
+    create_table_for_column(cursor, conn, dest_table, dest_schema, commit=True)
+    add_column(
+        cursor,
+        conn,
+        dest_table,
+        dest_column,
+        dest_type,
+        dest_default,
+        dest_nullable,
+        commit=True,
+        schema=dest_schema,
+    )
 
     if str(dest_index).upper() == "YES":
-        # Avoid illegal characters in index name if schema/table names contain dots
-        safe_table = dest_table.replace(".", "_")
-        index_name = f"idx_{safe_table}_{dest_column}"
-        if _is_sqlite(conn):
-            index_sql = (
-                f"CREATE INDEX IF NOT EXISTS {_quote_ident(index_name)} "
-                f"ON {_quote_ident(_strip_schema_for_sqlite(dest_table))} ({_quote_ident(dest_column)});"
-            )
-        else:
-            index_sql = (
-                f"CREATE INDEX {_quote_ident(index_name)} "
-                f"ON {table_sql} ({_quote_ident(dest_column)});"
-            )
-        print(f"Creating index with SQL: {index_sql}")
-        try:
-            cursor.execute(index_sql)
-        except Exception as e:
-            # Don't hard-fail column creation if index already exists / name collision
-            print(f"Warning: failed to create index {index_name}: {e}")
+        from .indexing_ops import add_index
 
-    conn.commit()
+        add_index(
+            cursor,
+            conn,
+            dest_table,
+            dest_column,
+            key_length=mapping.get("key_length", 255),
+            commit=True,
+            schema=dest_schema,
+        )
 
 
 def create_table_for_column(cursor, conn, destination_table, dest_schema, commit=False):
+    """Ensure a table exists for column updates, with an identity primary key."""
+    query = f"""
+    CREATE TABLE IF NOT EXISTS {_qualify(dest_schema, destination_table)} (
+        id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY
+    );
     """
-    Ensure a table exists for column updates (with a primary key).
-    """
-    if _is_sqlite(conn):
-        destination_table = _strip_schema_for_sqlite(destination_table)
-        query = f"""
-        CREATE TABLE IF NOT EXISTS {_quote_ident(destination_table)} (
-            id INTEGER PRIMARY KEY
-        );
-        """
-    else:
-        table_sql = _qualify_table(conn, dest_schema, destination_table)
-        query = f"""
-        CREATE TABLE IF NOT EXISTS {table_sql} (
-            id INT AUTO_INCREMENT PRIMARY KEY
-        );
-        """
-
     return execute_query(cursor=cursor, conn=conn, query=query, commit=commit)
 
 
-def column_exists(cursor, conn, destination_table, destination_column):
-    """
-    Check if a column exists in a table.
-    """
-    if _is_sqlite(conn):
-        destination_table = _strip_schema_for_sqlite(destination_table)
-        cursor.execute(f"PRAGMA table_info({_quote_ident(destination_table)});")
-        for col in cursor.fetchall():
-            if col[1] == destination_column:
-                return True
-        return False
-
-    query = f"SHOW COLUMNS FROM {_quote_ident(destination_table)} WHERE Field = '{destination_column}';"
-    cursor.execute(query)
-    return cursor.fetchone() is not None
+def column_exists(cursor, conn, destination_table, destination_column, schema: str | None = None):
+    """Check if a column exists in a PostgreSQL table."""
+    return pg_column_exists(conn, destination_table, destination_column, schema)
 
 
 def add_column(
@@ -290,37 +129,23 @@ def add_column(
     destination_column_default,
     destination_column_nullable,
     commit=False,
+    schema: str | None = None,
 ):
-    """
-    Add a column if it doesn't already exist.
-    """
-    if column_exists(cursor, conn, destination_table, destination_column):
+    """Add a column if it doesn't already exist."""
+    if column_exists(cursor, conn, destination_table, destination_column, schema=schema):
         print(f"Column {destination_column} already exists in table {destination_table}. Skipping creation.")
         return
 
     nullability = "NULL" if str(destination_column_nullable).upper() == "YES" else "NOT NULL"
-    default_sql = _normalize_default_sql(destination_column_default)
-
-    if _is_sqlite(conn):
-        destination_table = _strip_schema_for_sqlite(destination_table)
-        query = f"""
-        ALTER TABLE {_quote_ident(destination_table)}
-        ADD COLUMN {_quote_ident(destination_column)} {destination_column_type}
-        {nullability} DEFAULT {default_sql};
-        """
-    else:
-        query = f"""
-        ALTER TABLE {_quote_ident(destination_table)}
-        ADD COLUMN {_quote_ident(destination_column)} {destination_column_type}
-        DEFAULT {default_sql}
-        {nullability};
-        """
+    query = f"""
+    ALTER TABLE {_qualify(schema, destination_table)}
+    ADD COLUMN {quote_ident(destination_column)} {sql_type(destination_column_type)}
+    DEFAULT {default_sql(destination_column_default)}
+    {nullability};
+    """
 
     execute_query(cursor=cursor, conn=conn, query=query, commit=commit)
 
-# ---------------------------------------------------------------------------
-# Update helpers
-# ---------------------------------------------------------------------------
 
 def update_column_with_join(
     cursor,
@@ -333,110 +158,59 @@ def update_column_with_join(
     join_on,
     commit=False,
 ):
-    """
-    Update destination_column by aggregating values across multiple source tables, grouped by join_on.
-
-    MySQL path:
-      - temp table + UPDATE ... JOIN + CONCAT_WS
-    SQLite path:
-      - temp table + correlated UPDATE + || concatenation
-    """
+    """Update a destination column by aggregating values from one or more source tables."""
     if isinstance(source_tables, str):
         source_tables = [t.strip() for t in source_tables.split(",") if t.strip()]
     else:
         source_tables = [str(t).strip() for t in source_tables if str(t).strip()]
 
     source_columns = [str(c).strip() for c in source_columns if str(c).strip()]
-    if not source_tables:
-        print("No source_tables provided. Skipping update_column_with_join.")
-        return
-    if not source_columns:
-        print("No source_columns provided. Skipping update_column_with_join.")
+    if not source_tables or not source_columns:
+        print("No source_tables/source_columns provided. Skipping update_column_with_join.")
         return
 
-    is_sqlite = _is_sqlite(conn)
-    src_schema = None if is_sqlite else source_schema
-    dest_tbl = _strip_schema_for_sqlite(destination_table) if is_sqlite else destination_table
-
-    # Build UNION ALL over source tables
     subqueries = []
     for tbl in source_tables:
-        tbl_sql = _qualify_table(conn, src_schema, tbl)
-        cols_sql = ", ".join(_quote_ident(col) for col in source_columns)
+        tbl_sql = _qualify(source_schema, tbl)
+        cols_sql = ", ".join(quote_ident(col) for col in source_columns)
         subqueries.append(
-            f"SELECT {_quote_ident(join_on)} AS {_quote_ident(join_on)}, {cols_sql} FROM {tbl_sql}"
+            f"SELECT {quote_ident(join_on)} AS {quote_ident(join_on)}, {cols_sql} FROM {tbl_sql}"
         )
     union_subquery = " UNION ALL ".join(subqueries)
 
     aggregation_query = (
-        f"SELECT {_quote_ident(join_on)}, "
-        + ", ".join(f"MIN({_quote_ident(col)}) AS {_quote_ident(col)}" for col in source_columns)
-        + f" FROM ({union_subquery}) AS sub GROUP BY {_quote_ident(join_on)}"
+        f"SELECT {quote_ident(join_on)}, "
+        + ", ".join(f"MIN({quote_ident(col)}) AS {quote_ident(col)}" for col in source_columns)
+        + f" FROM ({union_subquery}) AS sub GROUP BY {quote_ident(join_on)}"
     )
 
-    temp_table = _safe_sqlite_temp_table_name("temp_agg")
+    temp_table = "temp_agg"
+    execute_query(cursor, conn, f"DROP TABLE IF EXISTS {quote_ident(temp_table)};", commit=False)
+    execute_query(
+        cursor,
+        conn,
+        f"CREATE TEMP TABLE {quote_ident(temp_table)} ON COMMIT DROP AS {aggregation_query};",
+        commit=False,
+    )
 
-    # Create temp table
-    if is_sqlite:
-        execute_query(cursor, conn, f"DROP TABLE IF EXISTS {_quote_ident(temp_table)};", commit=False)
-        create_temp_table = f"CREATE TEMP TABLE {_quote_ident(temp_table)} AS {aggregation_query};"
-    else:
-        execute_query(cursor, conn, f"DROP TEMPORARY TABLE IF EXISTS {_quote_ident(temp_table)};", commit=False)
-        create_temp_table = f"CREATE TEMPORARY TABLE {_quote_ident(temp_table)} AS {aggregation_query};"
+    conditions = " AND ".join(
+        f"s.{quote_ident(col)} IS NOT NULL AND BTRIM(s.{quote_ident(col)}::text) <> ''"
+        for col in source_columns
+    )
+    concat_expr = _concat_ws_dash(source_columns, table_alias="s")
+    destination_type = pg_column_type(conn, destination_table, destination_column, schema="lookup")
+    value_expr = f"({concat_expr})::date" if destination_type == "date" else concat_expr
 
-    execute_query(cursor, conn, create_temp_table, commit=False)
-
-    # Build conditional / concatenation
-    if is_sqlite:
-        conditions = " AND ".join(
-            f"s.{_quote_ident(col)} IS NOT NULL AND TRIM(CAST(s.{_quote_ident(col)} AS TEXT)) <> ''"
-            for col in source_columns
-        )
-        concat_expr = _sqlite_concat_ws_dash(source_columns, table_alias="s")
-
-        update_query = f"""
-        UPDATE {_quote_ident(dest_tbl)} AS t
-        SET {_quote_ident(destination_column)} = (
-            SELECT CASE
-                     WHEN {conditions} THEN {concat_expr}
-                     ELSE NULL
-                   END
-            FROM {_quote_ident(temp_table)} AS s
-            WHERE s.{_quote_ident(join_on)} = t.{_quote_ident(join_on)}
-        )
-        WHERE EXISTS (
-            SELECT 1
-            FROM {_quote_ident(temp_table)} AS s
-            WHERE s.{_quote_ident(join_on)} = t.{_quote_ident(join_on)}
-        );
-        """
-    else:
-        conditions = " AND ".join(
-            f"s.{_quote_ident(col)} IS NOT NULL AND s.{_quote_ident(col)} <> ''"
-            for col in source_columns
-        )
-        concatenation = ", ".join(f"s.{_quote_ident(col)}" for col in source_columns)
-
-        update_query = f"""
-        UPDATE {_quote_ident(dest_tbl)} t
-        JOIN {_quote_ident(temp_table)} s ON t.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-        SET t.{_quote_ident(destination_column)} = CASE
-            WHEN {conditions} THEN CONCAT_WS('-', {concatenation})
-            ELSE NULL
-        END
-        WHERE TRUE;
-        """
-
-    execute_query(cursor, conn, update_query, commit=False)
-
-    # Drop temp table
-    if is_sqlite:
-        execute_query(cursor, conn, f"DROP TABLE IF EXISTS {_quote_ident(temp_table)};", commit=False)
-    else:
-        execute_query(cursor, conn, f"DROP TEMPORARY TABLE IF EXISTS {_quote_ident(temp_table)};", commit=False)
-
-    if commit:
-        conn.commit()
+    update_query = f"""
+    UPDATE {_qualify("lookup", destination_table)} AS t
+    SET {quote_ident(destination_column)} = CASE
+        WHEN {conditions} THEN {value_expr}
+        ELSE NULL
+    END
+    FROM {quote_ident(temp_table)} AS s
+    WHERE s.{quote_ident(join_on)} = t.{quote_ident(join_on)};
+    """
+    execute_query(cursor, conn, update_query, commit=commit)
 
 
 def update_single_column(
@@ -451,70 +225,19 @@ def update_single_column(
     join_on,
     commit=False,
 ):
-    """
-    Update a single column from a source table using join_on.
-    SQLite-safe and MySQL-safe.
-    """
-    is_sqlite = _is_sqlite(conn)
-    dest_tbl = _strip_schema_for_sqlite(destination_table) if is_sqlite else destination_table
-    src_tbl_sql = _qualify_table(conn, None if is_sqlite else source_schema, source_table)
+    """Update a single destination column from one source table."""
+    dest_table_sql = _qualify("lookup", destination_table)
+    source_table_sql = _qualify(source_schema, source_table)
+    source_value = f"s.{quote_ident(source_column)}"
+    if sql_type(destination_column_type) == "date":
+        source_value = f"{_blank_to_null_expr(source_value)}::date"
 
-    if str(destination_column_type).upper() == "DATE":
-        if is_sqlite:
-            # SQLite doesn't support UPDATE ... JOIN
-            query = f"""
-            UPDATE {_quote_ident(dest_tbl)} AS d
-            SET {_quote_ident(destination_column)} = (
-              SELECT date(s.{_quote_ident(source_column)})
-              FROM {src_tbl_sql} AS s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-              LIMIT 1
-            )
-            WHERE EXISTS (
-              SELECT 1
-              FROM {src_tbl_sql} AS s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-            );
-            """
-        else:
-            query = f"""
-            UPDATE {_quote_ident(dest_tbl)} d
-            SET d.{_quote_ident(destination_column)} = (
-              SELECT CAST(s.{_quote_ident(source_column)} AS DATE)
-              FROM {src_tbl_sql} s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-              LIMIT 1
-            )
-            WHERE EXISTS (
-              SELECT 1
-              FROM {src_tbl_sql} s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-            );
-            """
-    else:
-        if is_sqlite:
-            query = f"""
-            UPDATE {_quote_ident(dest_tbl)} AS d
-            SET {_quote_ident(destination_column)} = (
-              SELECT s.{_quote_ident(source_column)}
-              FROM {src_tbl_sql} AS s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-              LIMIT 1
-            )
-            WHERE EXISTS (
-              SELECT 1
-              FROM {src_tbl_sql} AS s
-              WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-            );
-            """
-        else:
-            query = f"""
-            UPDATE {_quote_ident(dest_tbl)} d
-            JOIN {src_tbl_sql} s
-              ON d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
-            SET d.{_quote_ident(destination_column)} = s.{_quote_ident(source_column)};
-            """
-
+    query = f"""
+    UPDATE {dest_table_sql} AS d
+    SET {quote_ident(destination_column)} = {source_value}
+    FROM {source_table_sql} AS s
+    WHERE d.{quote_ident(join_on)} = s.{quote_ident(join_on)};
+    """
     execute_query(cursor=cursor, conn=conn, query=query, commit=commit)
 
 
@@ -533,26 +256,28 @@ def insert_single_column_from_muitlple_columns(
     """
     Insert distinct values into destination_table.destination_column from multiple source columns/tables.
 
-    Note: function name preserved for backward compatibility (typo in original).
+    The function name preserves the original typo for backward compatibility.
     """
-    is_sqlite = _is_sqlite(conn)
-
     if len(source_columns) != len(source_tables):
         raise ValueError("source_columns and source_tables must have the same length")
 
     unions = []
     for col, tbl in zip(source_columns, source_tables, strict=True):
-        tbl_sql = _qualify_table(conn, None if is_sqlite else source_schema, tbl)
-        unions.append(f"SELECT {_quote_ident(col)} AS {_quote_ident(destination_column)} FROM {tbl_sql}")
+        tbl_sql = _qualify(source_schema, tbl)
+        unions.append(
+            f"SELECT {quote_ident(col)} AS {quote_ident(destination_column)} FROM {tbl_sql}"
+        )
 
     union_sql = " UNION ".join(unions)
-    dest_tbl = _strip_schema_for_sqlite(destination_table) if is_sqlite else destination_table
+    dest_tbl = _qualify("lookup", destination_table)
+    dest_col = quote_ident(destination_column)
 
     query = f"""
-    INSERT INTO {_quote_ident(dest_tbl)} ({_quote_ident(destination_column)})
-    SELECT DISTINCT {_quote_ident(destination_column)}
+    INSERT INTO {dest_tbl} ({dest_col})
+    SELECT DISTINCT {dest_col}
     FROM ({union_sql}) AS col_union
-    WHERE {_quote_ident(destination_column)} IS NOT NULL;
+    WHERE {dest_col} IS NOT NULL
+      AND BTRIM({dest_col}::text) <> '';
     """
     execute_query(cursor=cursor, conn=conn, query=query, commit=commit)
 
@@ -569,22 +294,20 @@ def insert_single_column(
     join_on,
     commit=False,
 ):
-    """
-    Insert values from source_table.source_column into destination_table.destination_column
-    where join_on does not already exist in destination.
-    """
-    is_sqlite = _is_sqlite(conn)
-    dest_tbl = _strip_schema_for_sqlite(destination_table) if is_sqlite else destination_table
-    src_tbl_sql = _qualify_table(conn, None if is_sqlite else source_schema, source_table)
+    """Insert values from one source table when join_on does not already exist."""
+    dest_tbl = _qualify("lookup", destination_table)
+    src_tbl = _qualify(source_schema, source_table)
+    dest_col = quote_ident(destination_column)
+    join_col = quote_ident(join_on)
 
     query = f"""
-    INSERT INTO {_quote_ident(dest_tbl)} ({_quote_ident(destination_column)})
-    SELECT s.{_quote_ident(source_column)}
-    FROM {src_tbl_sql} s
+    INSERT INTO {dest_tbl} ({dest_col})
+    SELECT s.{quote_ident(source_column)}
+    FROM {src_tbl} AS s
     WHERE NOT EXISTS (
         SELECT 1
-        FROM {_quote_ident(dest_tbl)} d
-        WHERE d.{_quote_ident(join_on)} = s.{_quote_ident(join_on)}
+        FROM {dest_tbl} AS d
+        WHERE d.{join_col} = s.{join_col}
     );
     """
     execute_query(cursor=cursor, conn=conn, query=query, commit=commit)

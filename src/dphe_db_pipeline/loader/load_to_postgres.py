@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Script to load files from a directory into SQLite database.
+Script to load files from a directory into PostgreSQL.
 Key: filename (directory prefixes stripped); timestamped DeepPhe document
      files are keyed by stable patient/document identity.
 Value: file content (as bytes), optionally compressed
@@ -11,14 +11,22 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import sys
 from functools import partial
-from multiprocessing import Manager, Pool
+from multiprocessing import Pool
 from pathlib import Path
 from zipfile import ZipFile
 
+import psycopg
+
 from dphe_db_pipeline.loader.compression import build_compressor, maybe_compress
+from dphe_db_pipeline.postgres import (
+    DEEPPHE_SCHEMA,
+    connect,
+    get_database_url,
+    mask_database_url,
+    table_ref,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +68,7 @@ def _legacy_timestamped_doc_like(patient_id: str, document_number: str) -> str:
 
 
 def _storage_entry(name: str, content: bytes) -> tuple[str, str]:
-    """Return the SQLite key and legacy duplicate pattern for an input file.
+    """Return the storage key and legacy duplicate pattern for an input file.
 
     DeepPhe document filenames include a run timestamp, so repeated pipeline
     runs can otherwise store the same source report many times under different
@@ -118,35 +126,35 @@ def _is_metadata_file(name: str) -> bool:
     return False
 
 
-def _ensure_schema(conn: sqlite3.Connection):
+def _ensure_schema(conn):
     """Ensure the files table exists with expected columns and indexes."""
     cur = conn.cursor()
-    # Base table
-    cur.execute('''
-        CREATE TABLE IF NOT EXISTS files (
+    files_table = table_ref("files", DEEPPHE_SCHEMA)
+    cur.execute(f'''
+        CREATE TABLE IF NOT EXISTS {files_table} (
             filename TEXT PRIMARY KEY,
-            content BLOB NOT NULL,
+            content bytea NOT NULL,
             encoding TEXT NOT NULL DEFAULT 'raw'
         )
     ''')
-    # Check for encoding column in case an older DB exists
-    cur.execute("PRAGMA table_info(files)")
-    cols = {row[1] for row in cur.fetchall()}  # row[1] is name
-    if 'encoding' not in cols:
-        cur.execute("ALTER TABLE files ADD COLUMN encoding TEXT NOT NULL DEFAULT 'raw'")
-    # Index to speed prefix searches
-    cur.execute('CREATE INDEX IF NOT EXISTS idx_files_filename ON files(filename)')
+    cur.execute(f'CREATE INDEX IF NOT EXISTS idx_files_filename ON {files_table}(filename)')
     conn.commit()
 
-def process_single_zip(zip_path, db_path, lock, compress_algo: str = 'zstd', compression_level: int = 1, min_compress_bytes: int = 512):
+
+def process_single_zip(
+    zip_path,
+    database_url,
+    compress_algo: str = 'zstd',
+    compression_level: int = 1,
+    min_compress_bytes: int = 512,
+):
     """
     Process a single zip file and write directly to database.
     This function is called by each worker process.
 
     Args:
         zip_path: Path to the zip file to process
-        db_path: Path to the SQLite database
-        lock: Multiprocessing lock to serialize database writes
+        database_url: PostgreSQL database URL
         compress_algo: Compression algorithm ('zstd', 'lz4', 'none/raw')
         compression_level: Compression level for the chosen algorithm
         min_compress_bytes: Only attempt to compress if content >= this many bytes
@@ -195,55 +203,51 @@ def process_single_zip(zip_path, db_path, lock, compress_algo: str = 'zstd', com
                     logger.error("Error loading %s from %s: %s", file_name, zip_path.name, e)
                     error_count += 1
 
-        # Acquire lock before database write (serializes writes across all processes)
-        with lock:
-            # Open database connection
-            conn = sqlite3.connect(db_path, timeout=60.0)
-            cursor = conn.cursor()
+        conn = connect(database_url)
+        cursor = conn.cursor()
+        files_table = table_ref("files", DEEPPHE_SCHEMA)
 
-            try:
-                # Ensure schema and WAL for this connection
-                _ensure_schema(conn)
-                cursor.execute('PRAGMA journal_mode = WAL')
+        try:
+            _ensure_schema(conn)
 
-                # Begin transaction for this zip file
-                conn.execute('BEGIN IMMEDIATE')
-
-                legacy_patterns = [
-                    (legacy_like,)
-                    for _key, _content, _encoding, legacy_like in file_data_list
-                    if legacy_like
-                ]
-                if legacy_patterns:
-                    cursor.executemany(
-                        "DELETE FROM files WHERE filename LIKE ? ESCAPE '\\'",
-                        legacy_patterns,
-                    )
-
-                # Batch insert all files from this zip
+            legacy_patterns = [
+                (legacy_like,)
+                for _key, _content, _encoding, legacy_like in file_data_list
+                if legacy_like
+            ]
+            if legacy_patterns:
                 cursor.executemany(
-                    'INSERT OR REPLACE INTO files (filename, content, encoding) VALUES (?, ?, ?)',
-                    [
-                        (storage_key, content_bytes, encoding)
-                        for storage_key, content_bytes, encoding, _legacy_like in file_data_list
-                    ]
+                    f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
+                    legacy_patterns,
                 )
 
-                # Commit transaction for this zip
-                conn.commit()
+            cursor.executemany(
+                f"""
+                INSERT INTO {files_table} (filename, content, encoding)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (filename) DO UPDATE
+                SET content = EXCLUDED.content,
+                    encoding = EXCLUDED.encoding
+                """,
+                [
+                    (storage_key, content_bytes, encoding)
+                    for storage_key, content_bytes, encoding, _legacy_like in file_data_list
+                ],
+            )
 
-                logger.info("Processed and inserted %d files from %s", loaded_count, zip_path.name)
+            conn.commit()
+            logger.info("Processed and inserted %d files from %s", loaded_count, zip_path.name)
 
-            except Exception as e:
-                logger.error("Error writing to database for %s: %s", zip_path, e)
-                error_count += loaded_count  # Count all files as errors
-                loaded_count = 0
-                try:
-                    conn.rollback()
-                except sqlite3.Error:
-                    pass
-            finally:
-                conn.close()
+        except Exception as e:
+            logger.error("Error writing to database for %s: %s", zip_path, e)
+            error_count += loaded_count  # Count all files as errors
+            loaded_count = 0
+            try:
+                conn.rollback()
+            except psycopg.Error:
+                pass
+        finally:
+            conn.close()
 
     except Exception as e:
         logger.error("Error processing zip file %s: %s", zip_path, e)
@@ -254,7 +258,7 @@ def process_single_zip(zip_path, db_path, lock, compress_algo: str = 'zstd', com
 
 def load_files_to_db(
     input_dir: str,
-    db_path: str,
+    database_url: str | None = None,
     recursive: bool = True,
     zip_file: str | None = None,
     zipdir: str | None = None,
@@ -265,11 +269,11 @@ def load_files_to_db(
     vacuum: bool = False,
 ):
     """
-    Load all files from input_dir or zip file into a SQLite database.
+    Load all files from input_dir or zip file into PostgreSQL.
 
     Args:
         input_dir: Directory containing files to load (ignored if zip_file or zipdir is provided)
-        db_path: Path where SQLite database will be created/opened
+        database_url: PostgreSQL database URL. Defaults to DATABASE_URL or local Compose.
         recursive: Whether to recursively scan subdirectories (default: True)
         zip_file: Path to zip file containing files to load (optional)
         zipdir: Path to directory containing zip files to process recursively (optional)
@@ -280,24 +284,12 @@ def load_files_to_db(
         min_compress_bytes: Only attempt to compress if content >= this many bytes
         vacuum: Run VACUUM at the end to shrink file size (can take time)
     """
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-
-    # Open SQLite database with optimizations for speed
-    conn = sqlite3.connect(db_path)
+    database_url = get_database_url(database_url)
+    conn = connect(database_url)
     cursor = conn.cursor()
+    files_table = table_ref("files", DEEPPHE_SCHEMA)
 
-    # Ensure schema
     _ensure_schema(conn)
-
-    # Performance optimizations (sized to be helpful without being greedy on small hosts)
-    cursor.execute('PRAGMA journal_mode = WAL')  # Write-Ahead Logging for better concurrency
-    cursor.execute('PRAGMA synchronous = NORMAL')  # Balance between speed and safety
-    cursor.execute('PRAGMA cache_size = -65536')  # 64MB cache (negative = KB)
-    cursor.execute('PRAGMA temp_store = MEMORY')  # Use memory for temp storage
-    cursor.execute('PRAGMA mmap_size = 268435456')  # 256MB memory-mapped I/O
-
-    # Begin transaction for bulk insert (will be committed later)
-    conn.execute('BEGIN TRANSACTION')
 
     # Build compressor for main thread paths
     algo_name_main, _comp_main, compress_fn_main = build_compressor(compress, level)
@@ -325,15 +317,10 @@ def load_files_to_db(
         logger.info("Found %d zip files in %s", len(zip_files), zipdir)
         logger.info("Processing with %d parallel processes...", workers)
 
-        # Create a lock for serializing database writes
-        manager = Manager()
-        lock = manager.Lock()
-
         # Process zip files in parallel
         process_func = partial(
             process_single_zip,
-            db_path=db_path,
-            lock=lock,
+            database_url=database_url,
             compress_algo=compress,
             compression_level=level,
             min_compress_bytes=min_compress_bytes,
@@ -378,16 +365,22 @@ def load_files_to_db(
                     # Optionally compress
                     store_bytes, encoding = maybe_compress(value, algo_name_main, compress_fn_main, min_compress_bytes)
 
-                    # Store in SQLite (will replace if key exists)
+                    # Store in PostgreSQL (will replace if key exists)
                     storage_key, legacy_like = _storage_entry(file_name, value)
                     if legacy_like:
                         cursor.execute(
-                            "DELETE FROM files WHERE filename LIKE ? ESCAPE '\\'",
+                            f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
                             (legacy_like,),
                         )
                     cursor.execute(
-                        'INSERT OR REPLACE INTO files (filename, content, encoding) VALUES (?, ?, ?)',
-                        (storage_key, store_bytes, encoding)
+                        f"""
+                        INSERT INTO {files_table} (filename, content, encoding)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (filename) DO UPDATE
+                        SET content = EXCLUDED.content,
+                            encoding = EXCLUDED.encoding
+                        """,
+                        (storage_key, store_bytes, encoding),
                     )
 
                     loaded_count += 1
@@ -429,16 +422,22 @@ def load_files_to_db(
                 # Optionally compress
                 store_bytes, encoding = maybe_compress(value, algo_name_main, compress_fn_main, min_compress_bytes)
 
-                # Store in SQLite
+                # Store in PostgreSQL
                 storage_key, legacy_like = _storage_entry(file_path.name, value)
                 if legacy_like:
                     cursor.execute(
-                        "DELETE FROM files WHERE filename LIKE ? ESCAPE '\\'",
+                        f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
                         (legacy_like,),
                     )
                 cursor.execute(
-                    'INSERT OR REPLACE INTO files (filename, content, encoding) VALUES (?, ?, ?)',
-                    (storage_key, store_bytes, encoding)
+                    f"""
+                    INSERT INTO {files_table} (filename, content, encoding)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (filename) DO UPDATE
+                    SET content = EXCLUDED.content,
+                        encoding = EXCLUDED.encoding
+                    """,
+                    (storage_key, store_bytes, encoding),
                 )
 
                 loaded_count += 1
@@ -454,11 +453,11 @@ def load_files_to_db(
     # Commit transaction and close database
     conn.commit()
 
-    # Optionally VACUUM to shrink file on disk
     if vacuum:
-        logger.info("Running VACUUM to compact the database file (this may take a while)...")
-        conn.execute('VACUUM')
         conn.commit()
+        logger.info("Running VACUUM ANALYZE on deepphe.files...")
+        conn.autocommit = True
+        conn.execute(f"VACUUM ANALYZE {files_table}")
 
     conn.close()
 
@@ -467,7 +466,7 @@ def load_files_to_db(
     logger.info("Successfully loaded: %d", loaded_count)
     logger.info("Errors: %d", error_count)
     logger.info("Total bytes loaded (raw): %s", f"{total_bytes:,}")
-    logger.info("Database location: %s", db_path)
+    logger.info("Database URL: %s", mask_database_url(database_url))
 
     return loaded_count, error_count
 
@@ -479,24 +478,24 @@ def main():
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     parser = argparse.ArgumentParser(
-        description="Load files from a directory or zip file into SQLite database",
+        description="Load files from a directory or zip file into PostgreSQL",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   # Load all files from a directory recursively
-  python load_to_sqlite.py /path/to/files database.db
+  python load_to_postgres.py /path/to/files
 
   # Load only files in the top-level directory (no recursion)
-  python load_to_sqlite.py /path/to/files database.db --no-recursive
+  python load_to_postgres.py /path/to/files --no-recursive
 
   # Load files from a zip file
-  python load_to_sqlite.py database.db --zip /path/to/archive.zip
+  python load_to_postgres.py --zip /path/to/archive.zip
 
   # Load files from all zip files in a directory recursively
-  python load_to_sqlite.py database.db --zipdir /path/to/zip/directory
+  python load_to_postgres.py --zipdir /path/to/zip/directory
 
   # Use fast compression (zstd level 1) on values >= 1KB
-  python load_to_sqlite.py /path/to/files database.db --compress zstd --level 1 --min-compress-bytes 1024
+  python load_to_postgres.py /path/to/files --compress zstd --level 1 --min-compress-bytes 1024
         """
     )
 
@@ -504,12 +503,13 @@ Examples:
         'input_dir',
         nargs='?',
         default='.',
-        help='Directory containing files to load into SQLite (ignored if --zip is used)'
+        help='Directory containing files to load into PostgreSQL (ignored if --zip is used)'
     )
 
     parser.add_argument(
-        'db_path',
-        help='Path where SQLite database will be created/opened'
+        '--database-url',
+        default=None,
+        help='PostgreSQL DATABASE_URL (default: env DATABASE_URL or local Docker Compose URL)'
     )
 
     parser.add_argument(
@@ -574,7 +574,7 @@ Examples:
     try:
         load_files_to_db(
             args.input_dir,
-            args.db_path,
+            args.database_url,
             recursive=args.recursive,
             zip_file=args.zip_file,
             zipdir=args.zipdir,

@@ -125,14 +125,13 @@ def test_extractor_does_not_emit_value_column(tmp_path):
         assert "value" not in reader.fieldnames
 
 
-def test_importer_attributes_table_has_no_value_column(tmp_path):
+def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url: str):
     """Importer should create attributes_by_group table without a `value` column."""
     importer_module = _load_module(
         "src/dphe_db_pipeline/extractor/import_parsed_data.py",
         "import_parsed_data_for_test",
     )
 
-    db_path = tmp_path / "test.sqlite"
     csv_path = tmp_path / "attributes_by_group.csv"
 
     with open(csv_path, "w", newline="", encoding="utf-8") as handle:
@@ -161,17 +160,28 @@ def test_importer_attributes_table_has_no_value_column(tmp_path):
             }
         )
 
-    importer = importer_module.DatabaseImporter(str(db_path))
+    importer = importer_module.DatabaseImporter(pg_database_url)
     assert importer.connect() is True
     try:
         assert importer.create_and_import_attributes(csv_path) is True
 
         cursor = importer.conn.cursor()
-        columns = [row[1] for row in cursor.execute("PRAGMA table_info(attributes_by_group)")]
+        columns = [
+            row[0]
+            for row in cursor.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'deepphe'
+                  AND table_name = 'attributes_by_group'
+                ORDER BY ordinal_position
+                """
+            )
+        ]
         assert "value" not in columns
 
         rows = cursor.execute(
-            "SELECT attribute_name, classUri, num_patients FROM attributes_by_group"
+            "SELECT attribute_name, classUri, num_patients FROM deepphe.attributes_by_group"
         ).fetchall()
         assert rows == [("Course", "BulkyDisease", 1)]
     finally:

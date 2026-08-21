@@ -1,68 +1,70 @@
 #!/usr/bin/env python3
-"""
-Debug script to see what filenames look like in the database
-"""
-import sqlite3
-import sys
+"""Debug what filenames look like in deepphe.files."""
+
+from __future__ import annotations
+
+import argparse
+
+from dphe_db_pipeline.postgres import connect, fetchone_required, get_database_url
 
 
-def debug_filenames(db_path: str) -> None:
-    conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
-    cursor = conn.cursor()
+def debug_filenames(database_url: str | None = None) -> None:
+    conn = connect(get_database_url(database_url))
+    try:
+        total = fetchone_required(conn.execute("SELECT COUNT(*) FROM deepphe.files"))[0]
+        print(f"Total files: {total:,}\n")
 
-    print(f"Database: {db_path}\n")
+        print("First 20 filenames:")
+        for index, (filename,) in enumerate(
+            conn.execute("SELECT filename FROM deepphe.files ORDER BY filename LIMIT 20"),
+            1,
+        ):
+            has_underscore = "_" in filename
+            print(f"  {index}. {filename} {'(has underscore)' if has_underscore else '(NO underscore)'}")
 
-    # Get total count
-    cursor.execute('SELECT COUNT(*) FROM files')
-    total = cursor.fetchone()[0]
-    print(f"Total files: {total:,}\n")
+        print("\nCounting filenames without underscores using Python...")
+        no_underscore_count = 0
+        no_underscore_samples: list[str] = []
+        for (filename,) in conn.execute("SELECT filename FROM deepphe.files LIMIT 100000"):
+            if "_" not in filename:
+                no_underscore_count += 1
+                if len(no_underscore_samples) < 10:
+                    no_underscore_samples.append(filename)
 
-    # Get first 20 filenames
-    print("First 20 filenames:")
-    cursor.execute('SELECT filename FROM files ORDER BY filename LIMIT 20')
-    for i, (filename,) in enumerate(cursor.fetchall(), 1):
-        has_underscore = '_' in filename
-        print(f"  {i}. {filename} {'(has underscore)' if has_underscore else '(NO underscore)'}")
+        print(f"Found {no_underscore_count} filenames without underscores (in first 100K files)")
+        if no_underscore_samples:
+            print("\nSamples of filenames without underscores:")
+            for sample in no_underscore_samples:
+                print(f"  - {sample}")
 
-    # Count filenames without underscore using Python
-    print("\nCounting filenames without underscores using Python...")
-    cursor.execute('SELECT filename FROM files LIMIT 100000')
-    no_underscore_count = 0
-    no_underscore_samples: list[str] = []
-    for (filename,) in cursor:
-        if '_' not in filename:
-            no_underscore_count += 1
-            if len(no_underscore_samples) < 10:
-                no_underscore_samples.append(filename)
+        sql_count = fetchone_required(conn.execute(
+            "SELECT COUNT(*) FROM deepphe.files WHERE POSITION('_' IN filename) = 0"
+        ))[0]
+        print(f"\nSQL no-underscore count: {sql_count}")
 
-    print(f"Found {no_underscore_count} filenames without underscores (in first 100K files)")
-    if no_underscore_samples:
-        print("\nSamples of filenames without underscores:")
-        for sample in no_underscore_samples:
+        samples = conn.execute(
+            """
+            SELECT filename
+            FROM deepphe.files
+            WHERE POSITION('_' IN filename) = 0
+            ORDER BY filename
+            LIMIT 10
+            """
+        ).fetchall()
+        print(f"Found {len(samples)} samples:")
+        for (sample,) in samples:
             print(f"  - {sample}")
+    finally:
+        conn.close()
 
-    # Try the SQL query
-    print("\nTrying SQL query: SELECT COUNT(*) FROM files WHERE filename NOT LIKE '%_%'")
-    cursor.execute("SELECT COUNT(*) FROM files WHERE filename NOT LIKE '%_%'")
-    sql_count = cursor.fetchone()[0]
-    print(f"SQL query result: {sql_count}")
 
-    # Try with INSTR instead
-    print("\nTrying SQL query: SELECT COUNT(*) FROM files WHERE INSTR(filename, '_') = 0")
-    cursor.execute("SELECT COUNT(*) FROM files WHERE INSTR(filename, '_') = 0")
-    instr_count = cursor.fetchone()[0]
-    print(f"INSTR query result: {instr_count}")
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
+    args = parser.parse_args()
+    debug_filenames(args.database_url)
+    return 0
 
-    # Get samples with INSTR
-    print("\nGetting samples with INSTR query...")
-    cursor.execute("SELECT filename FROM files WHERE INSTR(filename, '_') = 0 ORDER BY filename LIMIT 10")
-    instr_samples = cursor.fetchall()
-    print(f"Found {len(instr_samples)} samples:")
-    for sample in instr_samples:
-        print(f"  - {sample[0]}")
-
-    conn.close()
 
 if __name__ == "__main__":
-    db_path = sys.argv[1] if len(sys.argv) > 1 else "output/databases/individual/deepphe.sqlite3"
-    debug_filenames(db_path)
+    raise SystemExit(main())

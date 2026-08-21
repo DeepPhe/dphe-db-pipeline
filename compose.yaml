@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dphe
+      POSTGRES_USER: dphe
+      POSTGRES_PASSWORD: dphe
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dphe -d dphe"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - dphe-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  dphe-postgres-data:

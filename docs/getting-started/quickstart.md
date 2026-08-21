@@ -9,11 +9,13 @@ point it at your own data with a few common parameters.
 
 - Python >=3.12
 - [uv](https://github.com/astral-sh/uv)
+- PostgreSQL. For local development, use the included Docker Compose service.
 
 ## Install
 
 ```bash
 uv sync
+docker compose up -d postgres
 ```
 
 `uv sync` installs the runtime dependencies plus the development tools (`pytest`, `mypy`,
@@ -36,11 +38,15 @@ With no arguments the pipeline runs all three stages against the bundled example
 - OMOP demographics JSON: `src/dphe_db_pipeline/resources/example/omop_data/patient_demographics.json`
 - OMOP importer config: `src/dphe_db_pipeline/omop_importer/omop-config.js`
 
-Outputs are written relative to the directory you run the command from:
+The default database URL is `postgresql://dphe:dphe@localhost:55432/dphe`.
+Override it with `DATABASE_URL` or `--database-url`.
 
-- Stage 1 DeepPhe SQLite DB: `output/databases/individual/deepphe.sqlite3`
-- Stage 2 OMOP SQLite DB: `output/databases/individual/omop.sqlite3`
+Outputs are written to PostgreSQL plus the `output/` directory:
+
+- Stage 1 DeepPhe file store: `deepphe.files`
+- Stage 2 OMOP source/calculated tables: `omop` and `lookup` schemas
 - Stage 3 extraction, including CSVs and `patient_summaries.jsonl`: `output/extraction/data/`
+- Stage 3 grouped bitmap and summary tables: `deepphe` schema
 
 A successful run ends with `PIPELINE COMPLETE`. The `output/` tree is gitignored and can
 be deleted and regenerated at any time.
@@ -73,7 +79,7 @@ uv run dphe-pipeline --input-dir /path/to/deepphe/output
 :::tip
 Selecting a non-default input also turns off the automatic bundled demographics, so you
 must supply your own Stage 2 source with `--demographics` for JSON or `.env` for CSV/MySQL,
-or pass `--skip-importer` if the OMOP database already exists.
+or pass `--skip-importer` if the OMOP/lookup PostgreSQL tables already exist.
 :::
 
 ### Choose the Stage 2 OMOP source
@@ -96,20 +102,19 @@ CLI flags. Copy the repository root
 to `.env` as a starting template, and see [Source modes](../importer/source-modes.md) for
 details.
 
-### Choose output locations
+### Choose the database and output directory
 
 | Parameter | Default |
 |---|---|
-| `--compressed-db PATH` | `output/databases/individual/deepphe.sqlite3` for the Stage 1 DB. |
-| `--omop-database PATH` | `output/databases/individual/omop.sqlite3` for the Stage 2 DB. |
+| `--database-url URL` | `DATABASE_URL` or `postgresql://dphe:dphe@localhost:55432/dphe`. |
 | `--output-dir DIR` | `output/extraction/data/` for Stage 3 CSVs and summaries. |
 
 ### Run only some stages
 
 | Parameter | Effect |
 |---|---|
-| `--skip-loader` | Skip Stage 1. Its database must already exist. |
-| `--skip-importer` | Skip Stage 2. The OMOP database must already exist. |
+| `--skip-loader` | Skip Stage 1. `deepphe.files` must already exist. |
+| `--skip-importer` | Skip Stage 2. `omop`/`lookup` tables must already exist. |
 | `--skip-extractor` | Skip Stage 3. |
 | `--only-loader` | Run Stage 1, then stop. |
 | `--only-importer` | Run Stages 1 and 2, then stop. |

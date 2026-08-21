@@ -7,15 +7,20 @@ import logging
 import os
 from pathlib import Path
 
-from dphe_db_pipeline.loader.load_to_sqlite import load_files_to_db
+from dphe_db_pipeline.loader.load_to_postgres import load_files_to_db
 from dphe_db_pipeline.omop_importer.run import run_omop_import
 from dphe_db_pipeline.paths import (
-    DEFAULT_COMPRESSED_DB,
     DEFAULT_EXTRACTION_DATA_DIR,
     DEFAULT_IMPORTER_CONFIG,
     DEFAULT_INPUT_DIR,
-    DEFAULT_OMOP_DB,
     DEFAULT_OMOP_DEMOGRAPHICS,
+)
+from dphe_db_pipeline.postgres import (
+    advisory_lock,
+    connect,
+    get_database_url,
+    mask_database_url,
+    reset_application_schemas,
 )
 
 logging.basicConfig(
@@ -26,45 +31,36 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def _reset_sqlite_output(db_path: Path) -> None:
-    """Remove an existing SQLite database and sidecar files before rebuilding it."""
-    removed = False
-    for candidate in (
-        db_path,
-        Path(f"{db_path}-wal"),
-        Path(f"{db_path}-shm"),
-        Path(f"{db_path}-journal"),
-    ):
-        if candidate.exists():
-            candidate.unlink()
-            removed = True
-
-    if removed:
-        logger.info("Removed existing Stage 1 SQLite output before rebuild: %s", db_path)
+def _reset_postgres_output(database_url: str) -> None:
+    """Reset the application schemas before a full PostgreSQL rebuild."""
+    logger.info("Resetting PostgreSQL application schemas.")
+    conn = connect(database_url)
+    try:
+        with advisory_lock(conn):
+            reset_application_schemas(conn, allow_unsafe=True)
+    finally:
+        conn.close()
 
 
 def _run_loader(
     input_dir: Path | None,
     input_zip: Path | None,
     input_zipdir: Path | None,
-    compressed_db: Path,
+    database_url: str,
     max_error_fraction: float,
 ) -> None:
     logger.info("=" * 60)
-    logger.info("STAGE 1 - Loader: building compressed DeepPhe SQLite DB")
+    logger.info("STAGE 1 - Loader: loading DeepPhe files into PostgreSQL")
     logger.info("=" * 60)
 
-    compressed_db.parent.mkdir(parents=True, exist_ok=True)
-    _reset_sqlite_output(compressed_db)
-
     if input_zip:
-        loaded, errors = load_files_to_db(".", str(compressed_db), zip_file=str(input_zip))
+        loaded, errors = load_files_to_db(".", database_url, zip_file=str(input_zip))
     elif input_zipdir:
-        loaded, errors = load_files_to_db(".", str(compressed_db), zipdir=str(input_zipdir))
+        loaded, errors = load_files_to_db(".", database_url, zipdir=str(input_zipdir))
     else:
         if input_dir is None:
             raise ValueError("Stage 1 requires an input directory, zip file, or zip directory.")
-        loaded, errors = load_files_to_db(str(input_dir), str(compressed_db))
+        loaded, errors = load_files_to_db(str(input_dir), database_url)
 
     if loaded == 0:
         raise RuntimeError("Stage 1 did not load any files.")
@@ -92,19 +88,18 @@ def _run_loader(
 def _run_importer(
     config: Path,
     source_type: str | None,
-    sqlite_db_path: Path,
+    database_url: str,
     source_dir: Path | None,
     demographics: Path | None,
 ) -> None:
     logger.info("=" * 60)
-    logger.info("STAGE 2 - OMOP importer: building OMOP SQLite DB (%s)", sqlite_db_path)
+    logger.info("STAGE 2 - OMOP importer: building OMOP/lookup schemas in PostgreSQL")
     logger.info("=" * 60)
 
-    sqlite_db_path.parent.mkdir(parents=True, exist_ok=True)
     run_omop_import(
         config,
         source_type=source_type,
-        sqlite_db_path=sqlite_db_path,
+        database_url=database_url,
         source_dir=source_dir,
         json_source_path=demographics,
     )
@@ -112,8 +107,7 @@ def _run_importer(
 
 
 def _run_extractor(
-    compressed_db: Path,
-    omop_db: Path,
+    database_url: str,
     output_dir: Path,
     skip_clean: bool,
 ) -> None:
@@ -124,8 +118,7 @@ def _run_extractor(
     logger.info("=" * 60)
 
     run_regeneration(
-        database=compressed_db,
-        omop_database=omop_db,
+        database_url=database_url,
         data_dir=output_dir,
         skip_clean=skip_clean,
     )
@@ -134,19 +127,21 @@ def _run_extractor(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Full DeepPhe pipeline: raw NLP output -> compressed DB -> OMOP DB -> extracted concepts.",
+        description=(
+            "Full DeepPhe pipeline: raw NLP output -> PostgreSQL schemas -> extracted concepts."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
     parser.add_argument(
         "--skip-loader",
         action="store_true",
-        help="Skip Stage 1 loader. Use when deepphe.sqlite3 already exists.",
+        help="Skip Stage 1 loader. Use when deepphe.files already exists.",
     )
     parser.add_argument(
         "--skip-importer",
         action="store_true",
-        help="Skip Stage 2 OMOP importer. Use when the OMOP SQLite DB already exists.",
+        help="Skip Stage 2 OMOP importer. Use when OMOP/lookup schemas already exist.",
     )
     parser.add_argument(
         "--skip-extractor",
@@ -190,14 +185,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory tree of zip archives to load in Stage 1.",
     )
     parser.add_argument(
-        "--compressed-db",
-        type=Path,
-        default=DEFAULT_COMPRESSED_DB,
-        metavar="PATH",
-        help=(
-            "Path to the compressed DeepPhe SQLite DB written by Stage 1 and read by Stage 3 "
-            f"(default: {DEFAULT_COMPRESSED_DB})."
-        ),
+        "--database-url",
+        default=None,
+        help="PostgreSQL DATABASE_URL (default: env DATABASE_URL or local Docker Compose URL).",
     )
 
     parser.add_argument(
@@ -231,16 +221,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
-        "--omop-database",
-        type=Path,
-        default=DEFAULT_OMOP_DB,
-        metavar="PATH",
-        help=(
-            "Path to the OMOP SQLite DB written by Stage 2 and read by Stage 3 "
-            f"(default: {DEFAULT_OMOP_DB})."
-        ),
-    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -334,17 +314,20 @@ def main() -> int:
     logger.info("Working directory: %s", Path.cwd())
     logger.info("=" * 60)
 
-    compressed_db = args.compressed_db.resolve()
-    omop_db = args.omop_database.resolve()
+    database_url = get_database_url(args.database_url)
     output_dir = args.output_dir.resolve()
+    logger.info("Database URL: %s", mask_database_url(database_url))
 
     try:
+        if not args.skip_loader:
+            _reset_postgres_output(database_url)
+
         if not args.skip_loader:
             _run_loader(
                 input_dir=args.input_dir.resolve() if args.input_dir else None,
                 input_zip=args.input_zip.resolve() if args.input_zip else None,
                 input_zipdir=args.input_zipdir.resolve() if args.input_zipdir else None,
-                compressed_db=compressed_db,
+                database_url=database_url,
                 max_error_fraction=args.max_load_error_fraction,
             )
             if args.only_loader:
@@ -358,7 +341,7 @@ def main() -> int:
             _run_importer(
                 config=config,
                 source_type=args.source_type,
-                sqlite_db_path=omop_db,
+                database_url=database_url,
                 source_dir=args.source_dir.resolve() if args.source_dir else None,
                 demographics=args.demographics.resolve() if args.demographics else None,
             )
@@ -368,8 +351,7 @@ def main() -> int:
 
         if not args.skip_extractor:
             _run_extractor(
-                compressed_db=compressed_db,
-                omop_db=omop_db,
+                database_url=database_url,
                 output_dir=output_dir,
                 skip_clean=args.skip_clean,
             )

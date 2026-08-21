@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Extract cancer and concept data directly from the DeepPhe SQLite database.
+Extract cancer and concept data directly from the DeepPhe PostgreSQL database.
 
 Reads _Cancers.json and _Concepts.json files from the database 'files' table
 and exports processed data to CSV files.
@@ -16,13 +16,19 @@ import csv
 import json
 import logging
 import queue
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Thread
 from typing import Any, NamedTuple
 
 from dphe_db_pipeline.extractor.stored_content import decode_stored_content
+from dphe_db_pipeline.postgres import (
+    DEEPPHE_SCHEMA,
+    connect,
+    fetchone_required,
+    get_database_url,
+    table_ref,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,17 +50,17 @@ class ConceptInfo(NamedTuple):
 
 
 class DatabaseReader:
-    """Read JSON files from the DeepPhe SQLite database."""
+    """Read JSON files from the DeepPhe PostgreSQL database."""
 
-    def __init__(self, db_path: str = "output/databases/individual/deepphe.sqlite3"):
+    def __init__(self, database_url: str | None = None):
         """
         Initialize database reader.
 
         Args:
-            db_path: Path to the SQLite database
+            database_url: PostgreSQL database URL
         """
-        self.db_path = db_path
-        self.conn: sqlite3.Connection | None = None
+        self.database_url = get_database_url(database_url)
+        self.conn: Any | None = None
 
     def connect(self) -> bool:
         """
@@ -64,8 +70,8 @@ class DatabaseReader:
             True if connection successful, False otherwise
         """
         try:
-            self.conn = sqlite3.connect(self.db_path)
-            logger.info(f"Connected to database: {self.db_path}")
+            self.conn = connect(self.database_url)
+            logger.info("Connected to PostgreSQL")
             return True
         except Exception as e:
             logger.error(f"Failed to connect to database: {e}")
@@ -97,7 +103,10 @@ class DatabaseReader:
 
         logger.info("Executing query to retrieve cancer files from database...")
         cursor = self.conn.cursor()
-        query = "SELECT filename, content, encoding FROM files WHERE filename LIKE '%_Cancers.json'"
+        query = (
+            f"SELECT filename, content, encoding FROM {table_ref('files', DEEPPHE_SCHEMA)} "
+            "WHERE filename LIKE '%_Cancers.json'"
+        )
 
         cursor.execute(query)
         total_files = 0
@@ -170,7 +179,11 @@ class DatabaseReader:
 
         logger.info("Executing query to retrieve concept files from database...")
         cursor = self.conn.cursor()
-        query = "SELECT filename, content, encoding FROM files WHERE filename LIKE '%_Concepts.json' AND filename NOT LIKE 'all_concepts_%'"
+        query = (
+            f"SELECT filename, content, encoding FROM {table_ref('files', DEEPPHE_SCHEMA)} "
+            "WHERE filename LIKE '%_Concepts.json' "
+            "AND filename NOT LIKE 'all_concepts_%'"
+        )
 
         cursor.execute(query)
         total_files = 0
@@ -524,19 +537,19 @@ class ConceptExtractor:
 
 
 
-def process_cancer_data(db_path: str, output_dir: Path, cancer_count: queue.Queue[int]) -> None:
+def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue.Queue[int]) -> None:
     """
     Thread function to process cancer data.
 
     Args:
-        db_path: Path to database
+        database_url: PostgreSQL database URL
         output_dir: Output directory for CSV files
         cancer_count: Queue to report completion
     """
     try:
         logger.info("[CANCER THREAD] Starting cancer data extraction...")
         # Create own database connection for this thread
-        db_reader = DatabaseReader(db_path)
+        db_reader = DatabaseReader(database_url)
         if not db_reader.connect():
             logger.error("[CANCER THREAD] FATAL: Failed to connect to database")
             cancer_count.put(0)
@@ -575,19 +588,19 @@ def process_cancer_data(db_path: str, output_dir: Path, cancer_count: queue.Queu
         cancer_count.put(0)
 
 
-def process_concept_data(db_path: str, output_dir: Path, concept_count: queue.Queue[int]) -> None:
+def process_concept_data(database_url: str, output_dir: Path, concept_count: queue.Queue[int]) -> None:
     """
     Thread function to process concept data.
 
     Args:
-        db_path: Path to database
+        database_url: PostgreSQL database URL
         output_dir: Output directory for CSV files
         concept_count: Queue to report completion
     """
     try:
         logger.info("[CONCEPT THREAD] Starting concept data extraction...")
         # Create own database connection for this thread
-        db_reader = DatabaseReader(db_path)
+        db_reader = DatabaseReader(database_url)
         if not db_reader.connect():
             logger.error("[CONCEPT THREAD] FATAL: Failed to connect to database")
             concept_count.put(0)
@@ -626,38 +639,36 @@ def process_concept_data(db_path: str, output_dir: Path, concept_count: queue.Qu
         logger.error(f"[CONCEPT THREAD] FATAL ERROR: {e}", exc_info=True)
         concept_count.put(0)
 
-def _count_deepphe_json_outputs(db_path: Path) -> tuple[int, int]:
+def _count_deepphe_json_outputs(database_url: str | None = None) -> tuple[int, int]:
     """Return counts for cancer and concept JSON outputs in the loaded files table."""
-    conn = sqlite3.connect(str(db_path))
+    conn = connect(database_url)
     try:
-        cancer_count = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE filename LIKE '%_Cancers.json'"
-        ).fetchone()[0]
-        concept_count = conn.execute(
-            """
+        cancer_count = fetchone_required(conn.execute(
+            f"SELECT COUNT(*) FROM {table_ref('files', DEEPPHE_SCHEMA)} "
+            "WHERE filename LIKE '%_Cancers.json'"
+        ))[0]
+        concept_count = fetchone_required(conn.execute(
+            f"""
             SELECT COUNT(*)
-            FROM files
+            FROM {table_ref('files', DEEPPHE_SCHEMA)}
             WHERE filename LIKE '%_Concepts.json'
               AND filename NOT LIKE 'all_concepts_%'
             """
-        ).fetchone()[0]
+        ))[0]
     finally:
         conn.close()
     return int(cancer_count), int(concept_count)
 
 
-def run_extraction(db_path: Path, output_dir: Path) -> tuple[int, int]:
-    """Extract cancer and concept CSV shards from a DeepPhe output SQLite database."""
-    db_path = db_path.resolve()
+def run_extraction(database_url: str | None, output_dir: Path) -> tuple[int, int]:
+    """Extract cancer and concept CSV shards from a DeepPhe output PostgreSQL database."""
+    database_url = get_database_url(database_url)
     output_dir = output_dir.resolve()
 
-    if not db_path.exists():
-        raise FileNotFoundError(f"Database not found: {db_path}")
-
-    expected_cancers, expected_concepts = _count_deepphe_json_outputs(db_path)
+    expected_cancers, expected_concepts = _count_deepphe_json_outputs(database_url)
     if expected_cancers == 0 or expected_concepts == 0:
         raise ValueError(
-            "DeepPhe output JSON files were not found in the SQLite files table. "
+            "DeepPhe output JSON files were not found in deepphe.files. "
             "Stage 3 requires filenames ending in *_Cancers.json and *_Concepts.json. "
             f"Found {expected_cancers} cancer file(s) and {expected_concepts} concept file(s)."
         )
@@ -667,7 +678,7 @@ def run_extraction(db_path: Path, output_dir: Path) -> tuple[int, int]:
     logger.info("="*80)
     logger.info("CANCER AND CONCEPT DATA EXTRACTION - PARALLEL PROCESSING")
     logger.info("="*80)
-    logger.info(f"Database: {db_path}")
+    logger.info("Database: PostgreSQL")
     logger.info(f"Output directory: {output_dir}")
     logger.info("Processing mode: 2 parallel threads (cancer + concepts)")
     logger.info("="*80)
@@ -681,14 +692,14 @@ def run_extraction(db_path: Path, output_dir: Path) -> tuple[int, int]:
 
     cancer_thread = Thread(
         target=process_cancer_data,
-        args=(str(db_path), output_dir, cancer_count),
+        args=(database_url, output_dir, cancer_count),
         name="CancerThread",
         daemon=False
     )
 
     concept_thread = Thread(
         target=process_concept_data,
-        args=(str(db_path), output_dir, concept_count),
+        args=(database_url, output_dir, concept_count),
         name="ConceptThread",
         daemon=False
     )
@@ -744,17 +755,12 @@ def main() -> int:
     """CLI entry point."""
     import argparse
 
-    from dphe_db_pipeline.paths import DEFAULT_COMPRESSED_DB, DEFAULT_EXTRACTION_DATA_DIR
+    from dphe_db_pipeline.paths import DEFAULT_EXTRACTION_DATA_DIR
 
     parser = argparse.ArgumentParser(
-        description="Extract cancer and concept data from a DeepPhe SQLite database."
+        description="Extract cancer and concept data from DeepPhe PostgreSQL tables."
     )
-    parser.add_argument(
-        "--database",
-        type=Path,
-        default=DEFAULT_COMPRESSED_DB,
-        help=f"Path to the compressed DeepPhe SQLite database (default: {DEFAULT_COMPRESSED_DB}).",
-    )
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -764,7 +770,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        run_extraction(args.database, args.output_dir)
+        run_extraction(args.database_url, args.output_dir)
     except Exception as e:
         logger.error(f"FATAL ERROR: {e}", exc_info=True)
         return 1

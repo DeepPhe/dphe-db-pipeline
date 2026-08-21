@@ -11,18 +11,18 @@ Analyzes the four aggregated tables:
 Shows the most common attributes, cancers, concepts, and tumors across all patients.
 """
 
-import sqlite3
 import sys
-from pathlib import Path
 from typing import Any
 
+from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
-def get_top_attributes(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str, Any]]:
+
+def get_top_attributes(conn: Any, limit: int = 25) -> list[dict[str, Any]]:
     """
     Get top attributes by patient count.
 
     Args:
-        conn: SQLite database connection
+        conn: PostgreSQL database connection
         limit: Number of results to return
 
     Returns:
@@ -38,9 +38,9 @@ def get_top_attributes(conn: sqlite3.Connection, limit: int = 25) -> list[dict[s
             uncertain,
             historic,
             num_patients
-        FROM attributes_by_group
+        FROM deepphe.attributes_by_group
         ORDER BY num_patients DESC, attribute_name ASC
-        LIMIT ?
+        LIMIT %s
     """
 
     rows = cursor.execute(query, (limit,)).fetchall()
@@ -59,12 +59,12 @@ def get_top_attributes(conn: sqlite3.Connection, limit: int = 25) -> list[dict[s
     ]
 
 
-def get_top_cancers(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str, Any]]:
+def get_top_cancers(conn: Any, limit: int = 25) -> list[dict[str, Any]]:
     """
     Get top cancers by patient count.
 
     Args:
-        conn: SQLite database connection
+        conn: PostgreSQL database connection
         limit: Number of results to return
 
     Returns:
@@ -78,9 +78,9 @@ def get_top_cancers(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str,
             uncertain,
             historic,
             num_patients
-        FROM cancers_by_group
+        FROM deepphe.cancers_by_group
         ORDER BY num_patients DESC, classUri ASC
-        LIMIT ?
+        LIMIT %s
     """
 
     rows = cursor.execute(query, (limit,)).fetchall()
@@ -97,12 +97,12 @@ def get_top_cancers(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str,
     ]
 
 
-def get_top_concepts(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str, Any]]:
+def get_top_concepts(conn: Any, limit: int = 25) -> list[dict[str, Any]]:
     """
     Get top concepts by patient count.
 
     Args:
-        conn: SQLite database connection
+        conn: PostgreSQL database connection
         limit: Number of results to return
 
     Returns:
@@ -115,9 +115,9 @@ def get_top_concepts(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str
             classUri,
             negated,
             num_patients
-        FROM concepts_by_group
+        FROM deepphe.concepts_by_group
         ORDER BY num_patients DESC, dpheGroup ASC
-        LIMIT ?
+        LIMIT %s
     """
 
     rows = cursor.execute(query, (limit,)).fetchall()
@@ -133,12 +133,12 @@ def get_top_concepts(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str
     ]
 
 
-def get_top_tumors(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str, Any]]:
+def get_top_tumors(conn: Any, limit: int = 25) -> list[dict[str, Any]]:
     """
     Get top tumors by patient count.
 
     Args:
-        conn: SQLite database connection
+        conn: PostgreSQL database connection
         limit: Number of results to return
 
     Returns:
@@ -152,9 +152,9 @@ def get_top_tumors(conn: sqlite3.Connection, limit: int = 25) -> list[dict[str, 
             uncertain,
             historic,
             num_patients
-        FROM tumors_by_group
+        FROM deepphe.tumors_by_group
         ORDER BY num_patients DESC, classUri ASC
-        LIMIT ?
+        LIMIT %s
     """
 
     rows = cursor.execute(query, (limit,)).fetchall()
@@ -303,22 +303,21 @@ def print_summary(attributes: list[dict[str, Any]],
 
 def main():
     """Main entry point."""
-    # Determine database path
-    repo_root = Path(__file__).resolve().parents[4]
-    db_path = repo_root / "output" / "databases" / "individual" / "deepphe.sqlite3"
+    import argparse
 
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        print("\nPlease run: python import_parsed_data.py")
-        return 1
+    parser = argparse.ArgumentParser(
+        description="List top items from each deepphe *_by_group table ranked by patient count."
+    )
+    parser.add_argument("--database-url", default=None, help="PostgreSQL connection URL.")
+    args = parser.parse_args()
+    database_url = get_database_url(args.database_url)
 
     print("="*120)
     print("TOP 25 ANALYSIS: Attributes, Cancers, Concepts, and Tumors by Patient Count")
     print("="*120)
-    print(f"Database: {db_path}")
+    print(f"Database: {mask_database_url(database_url)}")
 
-    # Connect to database
-    conn = sqlite3.connect(str(db_path))
+    conn = connect(database_url)
 
     try:
         # Get top 25 from each table

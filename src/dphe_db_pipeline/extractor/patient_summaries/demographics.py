@@ -5,19 +5,23 @@ OMOP demographic lookup -- small tables, scan once.
 from __future__ import annotations
 
 import logging
-import sqlite3
+from typing import Any
 
 from pyroaring import BitMap
 
 logger = logging.getLogger(__name__)
 
 
-def _deserialize_bitmap(blob: bytes) -> BitMap:
+def _deserialize_bitmap(blob: bytes | bytearray | memoryview) -> BitMap:
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    if isinstance(blob, bytearray):
+        blob = bytes(blob)
     return BitMap.deserialize(blob)
 
 
 def _build_omop_lookup(
-    conn: sqlite3.Connection, table: str, value_col: str,
+    conn: Any, table: str, value_col: str,
 ) -> dict[int, str]:
     """Return {sequential_id: value} for an omop_* table."""
     lookup: dict[int, str] = {}
@@ -30,7 +34,7 @@ def _build_omop_lookup(
     return lookup
 
 
-def load_demographics(conn: sqlite3.Connection) -> dict[int, dict[str, str | None]]:
+def load_demographics(conn: Any) -> dict[int, dict[str, str | None]]:
     """Build demographics dict keyed by sequential_id."""
     logger.info("Loading OMOP demographic tables...")
     age_map = _build_omop_lookup(conn, "omop_age_at_dx", "age_at_dx")

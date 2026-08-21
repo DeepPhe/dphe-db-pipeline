@@ -103,8 +103,19 @@ jobs:
       - name: Build one-file executable
         run: uv run pyinstaller --clean --noconfirm packaging/dphe-pipeline.spec
 
-      - name: Smoke-test frozen executable
+      - name: Start PostgreSQL for Linux smoke test
+        if: runner.os == 'Linux'
+        run: docker compose up -d postgres
+
+      - name: Smoke-test frozen executable (Linux full run)
+        if: runner.os == 'Linux'
+        env:
+          DATABASE_URL: postgresql://dphe:dphe@localhost:55432/dphe
         run: uv run python packaging/smoke_test.py "${{ matrix.built-file }}"
+
+      - name: Smoke-test frozen executable (non-Linux help)
+        if: runner.os != 'Linux'
+        run: uv run python packaging/smoke_test.py "${{ matrix.built-file }}" --help-only
 
       - name: Rename artifact (Unix)
         if: runner.os != 'Windows'

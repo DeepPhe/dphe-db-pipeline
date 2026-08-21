@@ -1,18 +1,27 @@
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
 
 from dphe_db_pipeline.omop_importer.source.json_demographics_processor import run_json_import
+from dphe_db_pipeline.postgres import (
+    DEFAULT_DATABASE_URL,
+    connect,
+    get_database_url,
+    reset_application_schemas,
+)
 
 
 class JsonDemographicsProcessorTests(unittest.TestCase):
     def run_import(self, payload_or_path):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
-        db_path = os.path.join(temp_dir.name, "test.sqlite3")
-        conn = sqlite3.connect(db_path)
+        database_url = get_database_url(os.getenv("DPHE_TEST_DATABASE_URL") or DEFAULT_DATABASE_URL)
+        try:
+            conn = connect(database_url)
+            reset_application_schemas(conn, allow_unsafe=True)
+        except Exception as exc:
+            raise unittest.SkipTest(f"PostgreSQL test database is not available: {exc}") from exc
         self.addCleanup(conn.close)
         cur = conn.cursor()
 
@@ -59,10 +68,10 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
         _, cur, _ = self.run_import(payload)
 
         cur.execute(
-            "SELECT PERSON_ID, GENDER, RACE, DATE_OF_BIRTH FROM CALCULATED_PATIENT_DATA ORDER BY PERSON_ID"
+            "SELECT person_id, gender, race, date_of_birth FROM lookup.calculated_patient_data ORDER BY person_id"
         )
         self.assertEqual(
-            cur.fetchall(),
+            [(pid, gender, race, str(dob) if dob is not None else None) for pid, gender, race, dob in cur.fetchall()],
             [
                 ("p1", "female", "white", "1960-04-01"),
                 ("p2", "male", "black", None),
@@ -70,7 +79,7 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
         )
 
         cur.execute(
-            "SELECT PERSON_ID, CANCER, AGE_AT_DX FROM CALCULATED_DX_DATA ORDER BY PERSON_ID"
+            "SELECT person_id, cancer, age_at_dx FROM lookup.calculated_dx_data ORDER BY person_id"
         )
         self.assertEqual(cur.fetchall(), [("p1", "O", 51), ("p2", "M", 61)])
 
@@ -87,7 +96,7 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
 
             conn, cur, _ = self.run_import(tmp_dir)
 
-            cur.execute("SELECT PERSON_ID, CANCER FROM CALCULATED_DX_DATA ORDER BY PERSON_ID")
+            cur.execute("SELECT person_id, cancer FROM lookup.calculated_dx_data ORDER BY person_id")
             self.assertEqual(cur.fetchall(), [("p1", "B"), ("p2", "M")])
 
     def test_top_level_patient_array_is_accepted(self) -> None:
@@ -102,9 +111,9 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
 
         _, cur, _ = self.run_import(payload)
 
-        cur.execute("SELECT PERSON_ID, GENDER FROM CALCULATED_PATIENT_DATA")
+        cur.execute("SELECT person_id, gender FROM lookup.calculated_patient_data")
         self.assertEqual(cur.fetchall(), [("p1", "female")])
-        cur.execute("SELECT PERSON_ID, CANCER, AGE_AT_DX FROM CALCULATED_DX_DATA")
+        cur.execute("SELECT person_id, cancer, age_at_dx FROM lookup.calculated_dx_data")
         self.assertEqual(cur.fetchall(), [("p1", "B", 50)])
 
     def test_invalid_and_unknown_values_become_null_and_missing_ids_are_skipped(self) -> None:
@@ -133,10 +142,10 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
         _, cur, _ = self.run_import(payload)
 
         cur.execute(
-            "SELECT PERSON_ID, ETHNICITY, DATE_OF_BIRTH FROM CALCULATED_PATIENT_DATA ORDER BY PERSON_ID"
+            "SELECT person_id, ethnicity, date_of_birth FROM lookup.calculated_patient_data ORDER BY person_id"
         )
         self.assertEqual(
-            cur.fetchall(),
+            [(pid, eth, str(dob) if dob is not None else None) for pid, eth, dob in cur.fetchall()],
             [
                 ("p1", "Hispanic", None),
                 ("p2", None, "1965-12-31"),
@@ -144,14 +153,14 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
         )
 
         cur.execute(
-            "SELECT PERSON_ID, CANCER, AGE_AT_DX FROM CALCULATED_DX_DATA ORDER BY PERSON_ID"
+            "SELECT person_id, cancer, age_at_dx FROM lookup.calculated_dx_data ORDER BY person_id"
         )
         self.assertEqual(cur.fetchall(), [("p1", None, None), ("p2", "M", None)])
 
     def test_missing_json_source_path_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = os.path.join(tmp_dir, "test.sqlite3")
-            conn = sqlite3.connect(db_path)
+            conn = connect(get_database_url(os.getenv("DPHE_TEST_DATABASE_URL") or DEFAULT_DATABASE_URL))
+            reset_application_schemas(conn, allow_unsafe=True)
             cur = conn.cursor()
             with self.assertRaises(FileNotFoundError):
                 run_json_import(os.path.join(tmp_dir, "missing.json"), conn, cur)
@@ -160,12 +169,12 @@ class JsonDemographicsProcessorTests(unittest.TestCase):
     def test_invalid_patients_shape_raises(self) -> None:
         payload = {"patients": {"PatientID": "p1"}}
         with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = os.path.join(tmp_dir, "test.sqlite3")
             json_path = os.path.join(tmp_dir, "patients.json")
             with open(json_path, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle)
 
-            conn = sqlite3.connect(db_path)
+            conn = connect(get_database_url(os.getenv("DPHE_TEST_DATABASE_URL") or DEFAULT_DATABASE_URL))
+            reset_application_schemas(conn, allow_unsafe=True)
             cur = conn.cursor()
             with self.assertRaises(ValueError):
                 run_json_import(json_path, conn, cur)

@@ -1,62 +1,55 @@
 #!/usr/bin/env python3
-"""
-Script to check the encodings used in the files table.
-"""
+"""Check encodings used in deepphe.files."""
 
-import sqlite3
-from pathlib import Path
+from __future__ import annotations
+
+import argparse
+
+from dphe_db_pipeline.postgres import connect, get_database_url
 
 
-def main():
-    """Main entry point."""
-    db_path = Path("output/databases/individual/deepphe_100.sqlite3")
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
+    args = parser.parse_args()
 
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        return
-
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.cursor()
-
-    # Get unique encodings from files ending with _Concepts
-    query = """
-    SELECT encoding, COUNT(*) as count
-    FROM files
-    WHERE filename LIKE '%_Concepts.json'
-    GROUP BY encoding
-    ORDER BY count DESC
-    """
-
-    cursor.execute(query)
-    results = cursor.fetchall()
-
-    print("Encodings used in _Concepts.json files:")
-    print("=" * 60)
-    for encoding, count in results:
-        print(f"  {encoding or 'NULL'}: {count} file(s)")
-
-    # Show sample of files with problematic encoding
-    print("\n" + "=" * 60)
-    print("Sample files with each encoding:")
-    print("=" * 60)
-
-    for encoding, _ in results:
-        print(f"\nEncoding: {encoding or 'NULL'}")
-        cursor.execute(
+    conn = connect(get_database_url(args.database_url))
+    try:
+        results = conn.execute(
             """
-            SELECT filename
-            FROM files
-            WHERE filename LIKE '%_Concepts.json' AND encoding = ?
-            LIMIT 3
-            """,
-            (encoding,),
-        )
+            SELECT encoding, COUNT(*) AS count
+            FROM deepphe.files
+            WHERE filename LIKE '%_Concepts.json'
+            GROUP BY encoding
+            ORDER BY count DESC
+            """
+        ).fetchall()
 
-        for row in cursor.fetchall():
-            print(f"  - {row[0]}")
+        print("Encodings used in _Concepts.json files:")
+        print("=" * 60)
+        for encoding, count in results:
+            print(f"  {encoding or 'NULL'}: {count} file(s)")
 
-    conn.close()
+        print("\n" + "=" * 60)
+        print("Sample files with each encoding:")
+        print("=" * 60)
+        for encoding, _ in results:
+            print(f"\nEncoding: {encoding or 'NULL'}")
+            rows = conn.execute(
+                """
+                SELECT filename
+                FROM deepphe.files
+                WHERE filename LIKE '%_Concepts.json' AND encoding IS NOT DISTINCT FROM %s
+                LIMIT 3
+                """,
+                (encoding,),
+            ).fetchall()
+            for row in rows:
+                print(f"  - {row[0]}")
+    finally:
+        conn.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

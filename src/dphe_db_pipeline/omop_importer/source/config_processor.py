@@ -31,20 +31,33 @@ def change_column_types(cursors, conns, config):
         column_name = column_change['destination_column']
         new_type = column_change['destination_column_type']
 
-        current_type = get_column_type(cursors[schema_name], conns[schema_name], table_name, column_name)
+        current_type = get_column_type(
+            cursors[schema_name],
+            conns[schema_name],
+            table_name,
+            column_name,
+            schema=schema_name,
+        )
         if current_type is None:
             print(f"Column {column_name} does not exist in table {table_name}. Skipping type change.")
         elif current_type.lower() != new_type.lower():
             print(
                 f"Changing column type for {schema_name}.{table_name}.{column_name} from {current_type} to {new_type}")
-            change_column_type(cursors[schema_name], conns[schema_name], table_name, column_name, new_type,
-                               commit=True)
+            change_column_type(
+                cursors[schema_name],
+                conns[schema_name],
+                table_name,
+                column_name,
+                new_type,
+                commit=True,
+                schema=schema_name,
+            )
         else:
             print(f"Column {column_name} already has type {current_type}. No change needed.")
 
 
 def add_indexes_before_update(cursors, conns, config):
-    loop_indexes(cursors, config, conns, before=True)
+    loop_indexes(cursors, conns, config, before=True)
 
 
 def add_lookup_tables(cursors, conns, config):
@@ -59,7 +72,7 @@ def add_lookup_tables(cursors, conns, config):
 
 
 def add_indexes_after_update(cursors, conns, config):
-    loop_indexes(cursors, config, conns, before=False)
+    loop_indexes(cursors, conns, config, before=False)
 
 
 def create_columns(cursors, conns, config):
@@ -101,9 +114,17 @@ def create_columns(cursors, conns, config):
             create_table_for_column(cursor, conn, destination_table, destination_schema, commit=True)
 
             # Add the column if it doesn't exist
-            add_column(cursor, conn, destination_table, destination_column, destination_column_type,
-                       destination_column_default,
-                       destination_column_nullable, commit=True)
+            add_column(
+                cursor,
+                conn,
+                destination_table,
+                destination_column,
+                destination_column_type,
+                destination_column_default,
+                destination_column_nullable,
+                commit=True,
+                schema=destination_schema,
+            )
 
         # Update the column with data from the source table
         if source_columns is not None:
@@ -131,7 +152,15 @@ def create_columns(cursors, conns, config):
         if index == "YES":
             if key_length is None:
                 key_length = 255
-            add_index(cursor, conn, destination_table, destination_column, key_length, commit=True)
+            add_index(
+                cursor,
+                conn,
+                destination_table,
+                destination_column,
+                key_length,
+                commit=True,
+                schema=destination_schema,
+            )
 
 
 def process_operation(cursor, conn, config):

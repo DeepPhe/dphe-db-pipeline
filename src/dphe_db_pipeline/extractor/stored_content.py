@@ -14,9 +14,13 @@ except ImportError:
 
 
 def decode_stored_content(content: Any, encoding: str) -> str:
-    """Return text content from a raw or compressed SQLite blob value."""
+    """Return text content from a raw or compressed database blob value."""
     if isinstance(content, str):
         return content
+    if isinstance(content, memoryview):
+        content = content.tobytes()
+    if isinstance(content, bytearray):
+        content = bytes(content)
     if not isinstance(content, bytes):
         return str(content)
 

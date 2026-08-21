@@ -4,6 +4,9 @@ PyInstaller produces a self-contained, one-file executable that includes the Pyt
 The executable temporarily extracts its native libraries when it starts; users do not need to
 install Python or project dependencies.
 
+The executable still needs a reachable PostgreSQL database at runtime. Configure it with
+`DATABASE_URL` or pass `--database-url`.
+
 ## Artifact matrix
 
 | Artifact | CI runner | Target |
@@ -35,7 +38,9 @@ Run the build on the operating system and CPU architecture being targeted:
 ```bash
 uv sync --frozen --group binary --extra mysql
 uv run pyinstaller --clean --noconfirm packaging/dphe-pipeline.spec
-uv run python packaging/smoke_test.py dist/DeepPheVizDbCreator
+docker compose up -d postgres
+DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe \
+  uv run python packaging/smoke_test.py dist/DeepPheVizDbCreator
 ```
 
 On Windows, use `dist/DeepPheVizDbCreator.exe` for the smoke-test path.
@@ -44,8 +49,10 @@ Build output and PyInstaller work files are written under `dist/` and `build/`, 
 
 ## CI
 
-The `build-binaries` workflow builds each artifact natively, runs `--help`, the bundled
-three-stage example, and a multiprocessing loader check. Windows artifacts are Authenticode-signed
+The `build-binaries` workflow builds each artifact natively. Linux runs `--help`, the bundled
+three-stage example, and a multiprocessing loader check against PostgreSQL; non-Linux runners run
+`--help` smoke checks because the full PostgreSQL service-container smoke path is Linux-only.
+Windows artifacts are Authenticode-signed
 and timestamped. macOS artifacts are signed during the PyInstaller build with a Developer ID
 Application identity, enabling hardened runtime for the executable and all embedded binaries, and
 are then submitted to Apple's notarization service.

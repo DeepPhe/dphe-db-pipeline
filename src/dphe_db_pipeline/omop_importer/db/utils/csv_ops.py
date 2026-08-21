@@ -1,29 +1,40 @@
 import csv
 import os
-import sqlite3
+
+from dphe_db_pipeline.postgres import OMOP_SCHEMA, placeholders, quote_ident, table_ref
 
 from .delete_ops import drop_table
 from .query_utils import execute_many_query, execute_query
 
 
-def _insert_csv_batch(cursor, conn, destination_table, headers, data, commit=False):
+def _insert_csv_batch(
+    cursor,
+    conn,
+    destination_table,
+    headers,
+    data,
+    commit=False,
+    destination_schema: str | None = OMOP_SCHEMA,
+):
     """
     Insert a batch of CSV data into a table.
     """
-    # Check if we're using SQLite or MySQL based on the connection type
-    is_sqlite = isinstance(conn, sqlite3.Connection)
-
-    if is_sqlite:
-        # SQLite uses ? as parameter placeholder
-        insert_sql = f"INSERT INTO `{destination_table}` ({', '.join([f'`{h}`' for h in headers])}) VALUES ({', '.join(['?'] * len(headers))})"
-    else:
-        # MySQL uses %s as parameter placeholder
-        insert_sql = f"INSERT INTO `{destination_table}` ({', '.join([f'`{h}`' for h in headers])}) VALUES ({', '.join(['%s'] * len(headers))})"
+    columns = ", ".join(quote_ident(h) for h in headers)
+    insert_sql = (
+        f"INSERT INTO {table_ref(destination_table, destination_schema)} ({columns}) "
+        f"VALUES ({placeholders(len(headers))})"
+    )
 
     execute_many_query(cursor, conn, insert_sql, data, commit)
 
 
-def process_a_csv_file(cursor, conn, csv_path, batch_size=50000):
+def process_a_csv_file(
+    cursor,
+    conn,
+    csv_path,
+    batch_size=50000,
+    destination_schema: str | None = OMOP_SCHEMA,
+):
     """
     Process a CSV file by creating a table based on its name and headers, then inserting the data.
     """
@@ -35,12 +46,15 @@ def process_a_csv_file(cursor, conn, csv_path, batch_size=50000):
         reader = csv.reader(csvfile)
         headers = next(reader)
 
-    columns_definition = ", ".join([f"`{col}` TEXT" for col in headers])
+    columns_definition = ", ".join([f"{quote_ident(col)} TEXT" for col in headers])
 
     # Drop the table if it exists
-    drop_table(cursor, conn, destination_table, commit=True)
+    drop_table(cursor, conn, destination_table, commit=True, schema=destination_schema)
 
-    query = f"CREATE TABLE IF NOT EXISTS `{destination_table}` ({columns_definition})"
+    query = (
+        f"CREATE TABLE IF NOT EXISTS {table_ref(destination_table, destination_schema)} "
+        f"({columns_definition})"
+    )
     execute_query(cursor=cursor, conn=conn, query=query, commit=True)
 
     #get line count of csv
@@ -61,13 +75,29 @@ def process_a_csv_file(cursor, conn, csv_path, batch_size=50000):
             if len(data) >= batch_size:
                 if batch_number != 0 and batch_number % 10 == 0:
                     print()
-                _insert_csv_batch(cursor, conn=conn, destination_table=destination_table, headers=headers, data=data, commit=True)
+                _insert_csv_batch(
+                    cursor,
+                    conn=conn,
+                    destination_table=destination_table,
+                    headers=headers,
+                    data=data,
+                    commit=True,
+                    destination_schema=destination_schema,
+                )
                 print(f"{batch_number:04d}", end=", ")
                 batch_number += 1
 
                 data = []
         if data:
-            _insert_csv_batch(cursor, conn, destination_table, headers, data, commit=True)
+            _insert_csv_batch(
+                cursor,
+                conn,
+                destination_table,
+                headers,
+                data,
+                commit=True,
+                destination_schema=destination_schema,
+            )
             print(batch_number, end=", ")
 
         conn.commit()

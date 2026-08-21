@@ -4,7 +4,7 @@ Bitmap index -- preload all rows once, test membership per patient.
 
 from __future__ import annotations
 
-import sqlite3
+from typing import Any
 
 from pyroaring import BitMap
 
@@ -13,11 +13,15 @@ from .humanize import humanize_class_uri
 from .models import ConceptHit, IndexedRow
 
 
-def _deserialize_bitmap(blob: bytes) -> BitMap:
+def _deserialize_bitmap(blob: bytes | bytearray | memoryview) -> BitMap:
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    if isinstance(blob, bytearray):
+        blob = bytes(blob)
     return BitMap.deserialize(blob)
 
 
-def preload_concepts(conn: sqlite3.Connection) -> list[IndexedRow]:
+def preload_concepts(conn: Any) -> list[IndexedRow]:
     """Load all concepts_by_group rows with deserialized bitmaps."""
     rows: list[IndexedRow] = []
     cur = conn.execute(
@@ -45,7 +49,7 @@ def preload_concepts(conn: sqlite3.Connection) -> list[IndexedRow]:
     return rows
 
 
-def preload_cancers(conn: sqlite3.Connection) -> list[IndexedRow]:
+def preload_cancers(conn: Any) -> list[IndexedRow]:
     rows: list[IndexedRow] = []
     cur = conn.execute(
         "SELECT classUri, negated, uncertain, historic, patient_bitmap FROM cancers_by_group"
@@ -71,7 +75,7 @@ def preload_cancers(conn: sqlite3.Connection) -> list[IndexedRow]:
     return rows
 
 
-def preload_tumors(conn: sqlite3.Connection) -> list[IndexedRow]:
+def preload_tumors(conn: Any) -> list[IndexedRow]:
     rows: list[IndexedRow] = []
     cur = conn.execute(
         "SELECT classUri, negated, uncertain, historic, patient_bitmap FROM tumors_by_group"
@@ -97,7 +101,7 @@ def preload_tumors(conn: sqlite3.Connection) -> list[IndexedRow]:
     return rows
 
 
-def preload_attributes(conn: sqlite3.Connection) -> list[IndexedRow]:
+def preload_attributes(conn: Any) -> list[IndexedRow]:
     rows: list[IndexedRow] = []
     cur = conn.execute(
         "SELECT attribute_name, classUri, negated, uncertain, historic, patient_bitmap "

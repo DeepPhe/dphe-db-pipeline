@@ -3,7 +3,7 @@ title: DeepPhe DB Pipeline
 slug: /
 ---
 
-DeepPhe DB Pipeline loads raw DeepPhe NLP output, builds SQLite databases for
+DeepPhe DB Pipeline loads raw DeepPhe NLP output into PostgreSQL, builds tables for
 pipeline and OMOP-style data, and extracts cancer concepts plus patient summary files
 for downstream analysis and visualization.
 
@@ -15,9 +15,9 @@ for downstream analysis and visualization.
   pipeline expects, including the file naming rules extraction depends on.
 - [OMOP input format](formats/omop-input.md) specifies the demographics and diagnosis data
   expected from JSON, CSV, or MySQL.
-- [Output database](formats/output-database.md) documents every table in the
-  `deepphe.sqlite3` database the pipeline produces.
-- [Loader](loader/README.md) explains the Stage 1 SQLite loader for directories, zip
+- [Output database](formats/output-database.md) documents the PostgreSQL schemas and
+  tables the pipeline produces.
+- [Loader](loader/README.md) explains the Stage 1 PostgreSQL loader for directories, zip
   files, and zip directories.
 - [Source modes](importer/source-modes.md) explains how Stage 2 reads OMOP demographics
   data from JSON, CSV, or MySQL.
@@ -29,8 +29,8 @@ for downstream analysis and visualization.
 
 | Stage | Purpose | Default output |
 |---|---|---|
-| Stage 1 - Loader | Load raw DeepPhe JSON files, zip files, or zip directories into SQLite. | `output/databases/individual/deepphe.sqlite3` |
-| Stage 2 - OMOP importer | Import demographics and diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `output/databases/individual/omop.sqlite3` |
+| Stage 1 - Loader | Load raw DeepPhe JSON files, zip files, or zip directories into PostgreSQL. | `deepphe.files` |
+| Stage 2 - OMOP importer | Import demographics and diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `omop` and `lookup` schemas |
 | Stage 3 - Extractor | Build grouped concept CSVs and patient summaries from the Stage 1 and Stage 2 databases. | `output/extraction/data/` |
 
 ## Data safety

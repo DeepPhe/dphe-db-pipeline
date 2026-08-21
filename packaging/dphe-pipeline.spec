@@ -30,6 +30,8 @@ datas = [
 # Preserve the licenses and package metadata for dependencies embedded in the executable.
 for distribution in (
     "mysql-connector-python",
+    "psycopg",
+    "psycopg-binary",
     "pyinstaller",
     "pyroaring",
     "python-dotenv",

@@ -11,14 +11,28 @@ concurrency:
 
 jobs:
   pytest:
-    name: pytest (${{ matrix.os }}, py${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
+    name: pytest (ubuntu, py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: dphe
+          POSTGRES_USER: dphe
+          POSTGRES_PASSWORD: dphe
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U dphe -d dphe"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://dphe:dphe@localhost:55432/dphe
+      DPHE_TEST_DATABASE_URL: postgresql://dphe:dphe@localhost:55432/dphe
     strategy:
       fail-fast: false
       matrix:
-        # Verify install + tests on every supported OS ...
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        # ... across the supported floor (3.12) and the dev pin (3.13).
         python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v6

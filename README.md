@@ -7,15 +7,17 @@
 [![Checked with mypy](https://www.mypy-lang.org/static/mypy_badge.svg)](https://mypy-lang.org/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-DeepPhe pipeline for loading raw NLP output, building an OMOP SQLite database, and
-extracting cancer concepts and patient summaries.
+DeepPhe pipeline for loading raw NLP output into PostgreSQL, building OMOP-derived
+tables, and extracting cancer concepts and patient summaries.
 
 ## Getting started
 
-Requires Python >=3.12 and [uv](https://github.com/astral-sh/uv).
+Requires Python >=3.12, [uv](https://github.com/astral-sh/uv), and PostgreSQL.
+For local development the repository includes a Docker Compose service:
 
 ```bash
 uv sync
+docker compose up -d postgres
 uv run dphe-pipeline   # runs the bundled example end to end
 ```
 
@@ -26,9 +28,9 @@ common CLI parameters for pointing the pipeline at your own data.
 
 | Stage | Purpose | Default output |
 |---|---|---|
-| Stage 1 — Loader | Load raw DeepPhe JSON files, zip files, or zip directories into SQLite. | `output/databases/individual/deepphe.sqlite3` |
-| Stage 2 — OMOP importer | Import demographics/diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `output/databases/individual/omop.sqlite3` |
-| Stage 3 — Extractor | Build grouped concept CSVs and patient summaries from the Stage 1 and Stage 2 databases. | `output/extraction/data/` |
+| Stage 1 — Loader | Load raw DeepPhe JSON files, zip files, or zip directories into PostgreSQL. | `deepphe.files` |
+| Stage 2 — OMOP importer | Import demographics/diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `omop` and `lookup` schemas |
+| Stage 3 — Extractor | Build grouped concept CSVs and patient summaries from PostgreSQL. | `output/extraction/data/` and `deepphe` tables |
 
 "Extractor" here means DeepPhe concept/phenotype extraction (the final analytics step),
 not ETL-style extract-from-source — so it runs last, after the data is loaded and the OMOP
@@ -41,10 +43,11 @@ Stage 2 reads demographics/diagnosis data from one of three sources, selected wi
 
 - `json` — patient demographics JSON (used by the bundled example).
 - `csv` — source tables from a CSV directory.
-- `mysql` — read-only source tables copied from MySQL into SQLite.
+- `mysql` — read-only source tables copied from MySQL into PostgreSQL.
 
-`csv` can be configured with `--source-dir` or `SOURCE_DIR`; `mysql` is configured through
-`.env`/environment variables. See [docs/importer/](docs/importer/) for the importer
+`csv` can be configured with `--source-dir` or `SOURCE_DIR`; PostgreSQL is configured with
+`DATABASE_URL` (default: `postgresql://dphe:dphe@localhost:55432/dphe`); `mysql` is configured through
+`.env`/environment variables as a read-only source. See [docs/importer/](docs/importer/) for the importer
 architecture and configuration reference.
 
 ## Project layout
@@ -60,8 +63,7 @@ src/dphe_db_pipeline/
 ```
 
 Each stage keeps ad-hoc helper scripts under its own `tools/` subpackage. Tests live in
-`tests/`. Generated databases and extracted files live under `output/` in the current
-working directory and are gitignored.
+`tests/`. Extracted files live under `output/` in the current working directory and are gitignored.
 
 ## Development
 

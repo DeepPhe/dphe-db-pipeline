@@ -10,33 +10,33 @@ Outputs:
 """
 
 import csv
-import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-
-def get_default_db_path() -> Path:
-    """Return the default absolute path to the DeepPhe OMOP SQLite database."""
-    repo_root = Path(__file__).resolve().parents[4]
-    return repo_root / "output" / "databases" / "individual" / "omop.sqlite3"
+from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 
-def fetch_patient_records(db_path: Path) -> list[dict]:
-    """Fetch patient records from CALCULATED_PATIENT_DATA."""
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-
-    cursor.execute(
-        "SELECT PERSON_ID, GENDER, RACE, ETHNICITY "
-        "FROM CALCULATED_PATIENT_DATA "
-        "WHERE PERSON_ID IS NOT NULL "
-        "ORDER BY PERSON_ID"
-    )
-    records = cursor.fetchall()
-    conn.close()
-    return [dict(row) for row in records]
+def fetch_patient_records(database_url: str) -> list[dict]:
+    """Fetch patient records from lookup.calculated_patient_data."""
+    with connect(database_url) as conn:
+        cursor = conn.execute(
+            """
+            SELECT person_id, gender, race, ethnicity
+            FROM lookup.calculated_patient_data
+            WHERE person_id IS NOT NULL
+            ORDER BY person_id
+            """
+        )
+        return [
+            {
+                "PERSON_ID": row[0],
+                "GENDER": row[1],
+                "RACE": row[2],
+                "ETHNICITY": row[3],
+            }
+            for row in cursor.fetchall()
+        ]
 
 
 def group_patients_by_field(
@@ -91,25 +91,19 @@ def main() -> None:
     """Entry point for extracting CALCULATED_PATIENT_DATA demographics."""
     import argparse
 
-    default_db = get_default_db_path()
     parser = argparse.ArgumentParser(
         description="Extract patient demographics from CALCULATED_PATIENT_DATA."
     )
     parser.add_argument(
-        "--database",
-        type=Path,
-        default=default_db,
-        help=f"Path to the DeepPhe OMOP SQLite database (default: {default_db}).",
+        "--database-url",
+        default=None,
+        help="PostgreSQL connection URL. Defaults to DATABASE_URL or the local Compose database.",
     )
     args = parser.parse_args()
 
-    db_path: Path = args.database.resolve()
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        raise SystemExit(1)
-
-    print(f"Connecting to database: {db_path}")
-    patients = fetch_patient_records(db_path)
+    database_url = get_database_url(args.database_url)
+    print(f"Connecting to database: {mask_database_url(database_url)}")
+    patients = fetch_patient_records(database_url)
     if not patients:
         print("No patient records found in CALCULATED_PATIENT_DATA.")
         return

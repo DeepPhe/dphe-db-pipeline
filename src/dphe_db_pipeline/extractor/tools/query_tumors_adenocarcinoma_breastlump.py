@@ -5,9 +5,9 @@ Query patients with both Adenocarcinoma and BreastLump tumors.
 Demonstrates bitmap intersection using the patient_id_mapping table.
 """
 
-import sqlite3
-from pathlib import Path
 from typing import Any
+
+from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 BitMap: Any
 try:
@@ -18,8 +18,17 @@ except ImportError:
     BitMap = None
 
 
+def _deserialize_bitmap(blob: bytes | bytearray | memoryview):
+    """Deserialize a PostgreSQL bytea value into a pyroaring bitmap."""
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    elif isinstance(blob, bytearray):
+        blob = bytes(blob)
+    return BitMap.deserialize(blob)
+
+
 def query_patients_with_tumor_types(
-    db_path: str,
+    database_url: str,
     tumor_types: list[str],
     negated: bool = False,
     uncertain: bool = False,
@@ -29,7 +38,7 @@ def query_patients_with_tumor_types(
     Query patients that have ALL specified tumor types.
 
     Args:
-        db_path: Path to SQLite database
+        database_url: PostgreSQL connection URL
         tumor_types: List of tumor classUri patterns to search for
         negated: Filter by negated status
         uncertain: Filter by uncertain status
@@ -42,7 +51,7 @@ def query_patients_with_tumor_types(
         print("ERROR: pyroaring not installed. Install with: pip install pyroaring")
         return []
 
-    conn = sqlite3.connect(db_path)
+    conn = connect(database_url)
     cursor = conn.cursor()
 
     bitmaps = []
@@ -51,11 +60,11 @@ def query_patients_with_tumor_types(
         # Query for tumors matching this type
         query = """
             SELECT patient_bitmap
-            FROM tumors_by_group
-            WHERE classUri LIKE ?
-              AND negated = ?
-              AND uncertain = ?
-              AND historic = ?
+            FROM deepphe.tumors_by_group
+            WHERE classUri LIKE %s
+              AND negated = %s
+              AND uncertain = %s
+              AND historic = %s
         """
 
         rows = cursor.execute(
@@ -69,7 +78,7 @@ def query_patients_with_tumor_types(
             return []
 
         # Deserialize bitmaps for this tumor type
-        tumor_bitmaps = [BitMap.deserialize(row[0]) for row in rows]
+        tumor_bitmaps = [_deserialize_bitmap(row[0]) for row in rows]
 
         # Union all bitmaps for this tumor type (OR operation)
         # Multiple rows might exist for the same tumor type
@@ -104,13 +113,12 @@ def query_patients_with_tumor_types(
     print(f"\nFound {len(sequential_ids)} patients with ALL tumor types")
 
     # Convert sequential IDs to original patient IDs
-    placeholders = ','.join('?' * len(sequential_ids))
-    patient_rows = cursor.execute(f"""
+    patient_rows = cursor.execute("""
         SELECT patient_id
-        FROM patient_id_mapping
-        WHERE sequential_id IN ({placeholders})
+        FROM deepphe.patient_id_mapping
+        WHERE sequential_id = ANY(%s)
         ORDER BY sequential_id
-    """, sequential_ids).fetchall()
+    """, (sequential_ids,)).fetchall()
 
     patient_ids = [row[0] for row in patient_rows]
 
@@ -120,23 +128,18 @@ def query_patients_with_tumor_types(
 
 def main() -> None:
     """Main entry point."""
-    base_dir = Path(__file__).resolve().parents[4]
-    db_path = base_dir / "output" / "databases" / "individual" / "deepphe.sqlite3"
-
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        return
+    database_url = get_database_url()
 
     print("="*80)
     print("QUERY: Patients with Adenocarcinoma AND BreastLump tumors")
     print("="*80)
-    print(f"Database: {db_path}\n")
+    print(f"Database: {mask_database_url(database_url)}\n")
 
     # Query for both tumor types
     tumor_types = ['Adenocarcinoma', 'BreastLump']
 
     patient_ids = query_patients_with_tumor_types(
-        str(db_path),
+        database_url,
         tumor_types,
         negated=False,
         uncertain=False,

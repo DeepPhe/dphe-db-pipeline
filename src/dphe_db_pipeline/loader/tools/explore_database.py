@@ -1,57 +1,65 @@
 #!/usr/bin/env python3
-"""Script to explore the sample DeepPhe SQLite database structure."""
+"""Explore the DeepPhe PostgreSQL database structure."""
 
-import sqlite3
-from pathlib import Path
+from __future__ import annotations
+
+import argparse
+
+from dphe_db_pipeline.postgres import connect, fetchone_required, get_database_url
 
 
-def main():
-    """Main entry point."""
-    db_path = Path("output/databases/individual/deepphe_100.sqlite3")
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
+    args = parser.parse_args()
 
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        return
+    conn = connect(get_database_url(args.database_url))
+    try:
+        tables = conn.execute(
+            """
+            SELECT table_schema, table_name
+            FROM information_schema.tables
+            WHERE table_schema IN ('deepphe', 'omop', 'lookup')
+            ORDER BY table_schema, table_name
+            """
+        ).fetchall()
 
-    # Connect to the database
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.cursor()
-
-    # Get all tables
-    cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    tables = cursor.fetchall()
-
-    print("Tables in database:")
-    print("=" * 60)
-    for table in tables:
-        print(f"  - {table[0]}")
-
-    # Get schema for 'files' table if it exists
-    cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='files'")
-    if cursor.fetchone():
-        print("\n" + "=" * 60)
-        print("Schema for 'files' table:")
+        print("Tables in database:")
         print("=" * 60)
-        cursor.execute("PRAGMA table_info(files)")
-        columns = cursor.fetchall()
-        for col in columns:
-            print(f"  {col[1]} ({col[2]})")
+        for schema, table in tables:
+            print(f"  - {schema}.{table}")
 
-        # Get count of files ending with _Concepts
-        cursor.execute("SELECT COUNT(*) FROM files WHERE filename LIKE '%_Concepts'")
-        count = cursor.fetchone()[0]
-        print(f"\nFiles ending with '_Concepts': {count}")
+        if any(schema == "deepphe" and table == "files" for schema, table in tables):
+            print("\n" + "=" * 60)
+            print("Schema for deepphe.files:")
+            print("=" * 60)
+            columns = conn.execute(
+                """
+                SELECT column_name, data_type
+                FROM information_schema.columns
+                WHERE table_schema = 'deepphe' AND table_name = 'files'
+                ORDER BY ordinal_position
+                """
+            ).fetchall()
+            for name, data_type in columns:
+                print(f"  {name} ({data_type})")
 
-        # Show sample filenames
-        print("\n" + "=" * 60)
-        print("Sample filenames ending with '_Concepts':")
-        print("=" * 60)
-        cursor.execute("SELECT filename FROM files WHERE filename LIKE '%_Concepts' LIMIT 5")
-        for row in cursor.fetchall():
-            print(f"  - {row[0]}")
+            count = fetchone_required(conn.execute(
+                "SELECT COUNT(*) FROM deepphe.files WHERE filename LIKE '%_Concepts.json'"
+            ))[0]
+            print(f"\nFiles ending with '_Concepts.json': {count}")
 
-    conn.close()
+            print("\n" + "=" * 60)
+            print("Sample _Concepts.json filenames:")
+            print("=" * 60)
+            for (filename,) in conn.execute(
+                "SELECT filename FROM deepphe.files WHERE filename LIKE '%_Concepts.json' LIMIT 5"
+            ):
+                print(f"  - {filename}")
+    finally:
+        conn.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Import patient_summaries.jsonl into SQLite as zstd-compressed JSON blobs.
+Import patient_summaries.jsonl into PostgreSQL as zstd-compressed JSON blobs.
 
 Reads per-patient JSONL produced by generate_patient_summaries.py and stores
 each raw JSON line in patient_summaries(summary_json), keyed by the
@@ -12,10 +12,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sqlite3
 from pathlib import Path
+from typing import Any
 
 import zstandard as zstd
+
+from dphe_db_pipeline.postgres import connect, get_database_url
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,43 +28,43 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_paths(
-    db_path: Path | None = None,
     jsonl_path: Path | None = None,
     data_dir: Path | None = None,
-) -> tuple[Path, Path]:
-    """Resolve DB and JSONL paths using explicit args or repo conventions."""
-    from dphe_db_pipeline.paths import DEFAULT_COMPRESSED_DB, DEFAULT_EXTRACTION_DATA_DIR
+) -> Path:
+    """Resolve JSONL path using explicit args or repo conventions."""
+    from dphe_db_pipeline.paths import DEFAULT_EXTRACTION_DATA_DIR
 
     resolved_data_dir = data_dir or DEFAULT_EXTRACTION_DATA_DIR
-    resolved_db_path = db_path or DEFAULT_COMPRESSED_DB
     resolved_jsonl_path = jsonl_path or (resolved_data_dir / "patient_summaries.jsonl")
-    return resolved_db_path, resolved_jsonl_path
+    return resolved_jsonl_path
 
 
-def recreate_patient_summaries_table(conn: sqlite3.Connection) -> None:
+def recreate_patient_summaries_table(conn: Any) -> None:
     """Drop and recreate patient_summaries table and index."""
-    conn.executescript(
+    conn.execute("DROP TABLE IF EXISTS deepphe.patient_summaries;")
+    conn.execute(
         """
-        DROP TABLE IF EXISTS patient_summaries;
-        CREATE TABLE patient_summaries (
+        CREATE TABLE deepphe.patient_summaries (
             patient_id INTEGER PRIMARY KEY,
-            summary_json BLOB NOT NULL
+            summary_json bytea NOT NULL
         );
-        CREATE INDEX idx_patient_summaries_patient_id ON patient_summaries(patient_id);
         """
+    )
+    conn.execute(
+        "CREATE INDEX idx_patient_summaries_patient_id ON deepphe.patient_summaries(patient_id);"
     )
 
 
-def load_patient_id_mapping(conn: sqlite3.Connection) -> dict[str, int]:
+def load_patient_id_mapping(conn: Any) -> dict[str, int]:
     """Load patient_id -> sequential_id mapping from patient_id_mapping table."""
     mapping: dict[str, int] = {}
-    cursor = conn.execute("SELECT sequential_id, patient_id FROM patient_id_mapping")
+    cursor = conn.execute("SELECT sequential_id, patient_id FROM deepphe.patient_id_mapping")
     for sequential_id, patient_id in cursor:
         mapping[str(patient_id)] = int(sequential_id)
     return mapping
 
 
-def import_patient_summaries(conn: sqlite3.Connection, jsonl_path: Path) -> int:
+def import_patient_summaries(conn: Any, jsonl_path: Path) -> int:
     """
     Import compressed patient summaries from JSONL into patient_summaries table.
 
@@ -96,8 +98,8 @@ def import_patient_summaries(conn: sqlite3.Connection, jsonl_path: Path) -> int:
             compressed_line = compressor.compress(line.encode("utf-8"))
             conn.execute(
                 """
-                INSERT INTO patient_summaries (patient_id, summary_json)
-                VALUES (?, ?)
+                INSERT INTO deepphe.patient_summaries (patient_id, summary_json)
+                VALUES (%s, %s)
                 """,
                 (sequential_id, compressed_line),
             )
@@ -107,17 +109,13 @@ def import_patient_summaries(conn: sqlite3.Connection, jsonl_path: Path) -> int:
     return imported_rows
 
 
-def run_import(db_path: Path, jsonl_path: Path) -> bool:
+def run_import(database_url: str | None, jsonl_path: Path) -> bool:
     """Execute import with transaction handling and rollback on failure."""
-    if not db_path.exists():
-        logger.error("Database file not found: %s", db_path)
-        return False
-
     if not jsonl_path.exists():
         logger.error("JSONL file not found: %s", jsonl_path)
         return False
 
-    conn = sqlite3.connect(str(db_path))
+    conn = connect(get_database_url(database_url))
     try:
         import_patient_summaries(conn, jsonl_path)
         conn.commit()
@@ -133,13 +131,12 @@ def run_import(db_path: Path, jsonl_path: Path) -> bool:
 def main() -> int:
     """CLI entry point."""
     parser = argparse.ArgumentParser(
-        description="Import output/extraction/data/patient_summaries.jsonl into SQLite."
+        description="Import output/extraction/data/patient_summaries.jsonl into PostgreSQL."
     )
     parser.add_argument(
-        "--db-path",
-        type=Path,
+        "--database-url",
         default=None,
-        help="Path to the target SQLite DB (default: output/databases/individual/deepphe.sqlite3).",
+        help="PostgreSQL DATABASE_URL.",
     )
     parser.add_argument(
         "--jsonl-path",
@@ -155,11 +152,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    db_path, jsonl_path = resolve_paths(args.db_path, args.jsonl_path, args.data_dir)
-    logger.info("Using database: %s", db_path)
+    jsonl_path = resolve_paths(args.jsonl_path, args.data_dir)
+    logger.info("Using PostgreSQL database")
     logger.info("Using JSONL: %s", jsonl_path)
 
-    success = run_import(db_path, jsonl_path)
+    success = run_import(args.database_url, jsonl_path)
     return 0 if success else 1
 
 

@@ -1,6 +1,6 @@
 # DeepPheOutputLoader
 
-A Python toolkit to load files from directories or zip archives into a SQLite database, where the key is the filename and the value is the (optionally compressed) file content.
+A Python toolkit to load files from directories or zip archives into PostgreSQL, where the key is the filename and the value is the (optionally compressed) file content.
 
 For the DeepPhe NLP output this stage expects — file kinds, JSON shapes, and the naming rules
 that later stages depend on — see [DeepPhe input format](../formats/deepphe-input.md).
@@ -15,27 +15,28 @@ uv sync
 
 ## Usage
 
-### Load Files into SQLite
+### Load Files into PostgreSQL
 
 **Load all files from a directory recursively:**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite /path/to/input/files /path/to/database
+docker compose up -d postgres
+uv run python -m dphe_db_pipeline.loader.load_to_postgres /path/to/input/files
 ```
 
 **Load from a zip file:**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite /path/to/database --zip archive.zip
+uv run python -m dphe_db_pipeline.loader.load_to_postgres --zip archive.zip
 ```
 
 **Load from a directory of zip files (recursive):**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite /path/to/database --zipdir /path/to/zips
+uv run python -m dphe_db_pipeline.loader.load_to_postgres --zipdir /path/to/zips
 ```
 
 ### Options
 
 - `input_dir`: Directory containing files to load (optional positional, default `.`; ignored if `--zip`/`--zipdir` is used)
-- `db_path`: Path where the SQLite database will be created/opened (required positional)
+- `--database-url`: PostgreSQL connection URL (defaults to `DATABASE_URL` or local Compose)
 - `--zip`: Path to a single zip file to load
 - `--zipdir`: Directory tree to scan for zip files; each zip's contents are added to the database
 - `--no-recursive`: Do not recursively scan subdirectories (directory mode only)
@@ -43,23 +44,23 @@ uv run python -m dphe_db_pipeline.loader.load_to_sqlite /path/to/database --zipd
 - `--compress`: Compression algorithm for content values — `zstd` (default), `lz4`, `none`/`raw`
 - `--level`: Compression level for the chosen algorithm (default: `1`)
 - `--min-compress-bytes`: Only compress values at least this many bytes (default: `512`)
-- `--vacuum`: Run `VACUUM` after loading to compact the database file
+- `--vacuum`: Run `VACUUM ANALYZE` after loading `deepphe.files`
 
 ### Examples
 
 **Load files recursively (default):**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite ./data ./mydb
+uv run python -m dphe_db_pipeline.loader.load_to_postgres ./data
 ```
 
 **Load a single zip:**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite ./mydb --zip archive.zip
+uv run python -m dphe_db_pipeline.loader.load_to_postgres --zip archive.zip
 ```
 
 **Load all zips under a directory tree:**
 ```bash
-uv run python -m dphe_db_pipeline.loader.load_to_sqlite ./mydb --zipdir /path/to/zips
+uv run python -m dphe_db_pipeline.loader.load_to_postgres --zipdir /path/to/zips
 ```
 
 ## How It Works
@@ -69,65 +70,66 @@ uv run python -m dphe_db_pipeline.loader.load_to_sqlite ./mydb --zipdir /path/to
   - **Key** (`filename`): Relative path from the input directory
   - **Value** (`content`): Complete file content, optionally compressed (zstd or lz4)
   - **Encoding**: Tracks whether content is `raw`, `zstd`, or `lz4`
-- Files are stored in a SQLite database at the specified path
+- Files are stored in `deepphe.files`
 - When loading from a zip directory, one worker process per CPU is used by default (override with `--processes`)
-- A lock prevents concurrent writes so no data is lost
+- Each zip worker opens its own PostgreSQL connection
 
 ## Database Schema
 
 ```sql
 CREATE TABLE files (
     filename TEXT PRIMARY KEY,
-    content  BLOB NOT NULL,
+    content  bytea NOT NULL,
     encoding TEXT NOT NULL DEFAULT 'raw'
 )
 ```
 
-Writing the same key twice simply overwrites the existing row (SQLite `INSERT OR REPLACE`).
+Writing the same key twice overwrites the existing row with PostgreSQL `ON CONFLICT`.
 
-Stage 3 later adds its own tables to this same database file. See
+Stage 3 later adds its own tables to the `deepphe` schema. See
 [Output database](../formats/output-database.md) for the complete schema.
 
 ## Querying the Database
 
-Use `dphe_db_pipeline.loader.tools.query_sqlite` to verify and retrieve data.
+Use `psql` or any PostgreSQL client to verify and retrieve data.
 
 ### Count total files
 ```bash
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite count ./mydb
+psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM deepphe.files;"
 ```
 
 ### List files
 ```bash
 # First 10 (default)
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite list ./mydb
+psql "$DATABASE_URL" -c "SELECT filename FROM deepphe.files ORDER BY filename LIMIT 10;"
 
 # First 50
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite list ./mydb --limit 50
+psql "$DATABASE_URL" -c "SELECT filename FROM deepphe.files ORDER BY filename LIMIT 50;"
 ```
 
 ### Retrieve a specific file
 ```bash
 # Display content preview
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite get ./mydb "path/to/file.json"
+psql "$DATABASE_URL" -c "SELECT filename, encoding FROM deepphe.files WHERE filename = 'path/to/file.json';"
 
 # Extract to disk
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite get ./mydb "path/to/file.json" -o output.json
+uv run python -m dphe_db_pipeline.loader.tools.query_postgres get "path/to/file.json" -o output.json
 ```
 
 ### Query by prefix
 ```bash
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite prefix ./mydb "PATIENT_ID_"
+psql "$DATABASE_URL" -c "SELECT filename FROM deepphe.files WHERE filename LIKE 'PATIENT_ID_%';"
 ```
 
 ## Extract a Sample Database
 
-To extract the first 100 patients into a smaller SQLite database:
+To extract a sample of patients into a separate PostgreSQL database/schema, use a dedicated
+test database and rerun the loader on the sampled input set.
 
 ```bash
-uv run python -m dphe_db_pipeline.loader.tools.extract_100_patients \
-  output/databases/individual/deepphe.sqlite3 \
-  output/databases/individual/deepphe_100.sqlite3
+createdb dphe_sample
+DATABASE_URL=postgresql://dphe:dphe@localhost:5432/dphe_sample \
+  uv run dphe-pipeline --input-dir /path/to/sample/deepphe/output
 ```
 
 See [EXTRACT_100_PATIENTS.md](EXTRACT_100_PATIENTS.md) for full details.
@@ -139,4 +141,4 @@ The load script provides a summary showing:
 - Successfully loaded files
 - Number of errors
 - Total bytes loaded
-- Database location
+- Database URL

@@ -6,9 +6,9 @@ Query patients with specific tumor types from tumors_by_group table.
 """
 
 import argparse
-import sqlite3
-from pathlib import Path
 from typing import Any
+
+from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 BitMap: Any
 try:
@@ -19,8 +19,17 @@ except ImportError:
     BitMap = None
 
 
+def _deserialize_bitmap(blob: bytes | bytearray | memoryview):
+    """Deserialize a PostgreSQL bytea value into a pyroaring bitmap."""
+    if isinstance(blob, memoryview):
+        blob = blob.tobytes()
+    elif isinstance(blob, bytearray):
+        blob = bytes(blob)
+    return BitMap.deserialize(blob)
+
+
 def query_patients_with_tumors(
-    db_path: str,
+    database_url: str,
     tumor_types: list[str],
     operation: str = 'AND',
     negated: bool = False,
@@ -32,7 +41,7 @@ def query_patients_with_tumors(
     Query patients with specified tumor types.
 
     Args:
-        db_path: Path to SQLite database
+        database_url: PostgreSQL connection URL
         tumor_types: List of tumor classUri patterns to search for
         operation: 'AND' (all types) or 'OR' (any type)
         negated: Filter by negated status
@@ -47,7 +56,7 @@ def query_patients_with_tumors(
         print("ERROR: pyroaring not installed. Install with: pip install pyroaring")
         return []
 
-    conn = sqlite3.connect(db_path)
+    conn = connect(database_url)
     cursor = conn.cursor()
 
     bitmaps = []
@@ -56,11 +65,11 @@ def query_patients_with_tumors(
         # Query for tumors matching this type
         query = """
             SELECT patient_bitmap, classUri
-            FROM tumors_by_group
-            WHERE classUri LIKE ?
-              AND negated = ?
-              AND uncertain = ?
-              AND historic = ?
+            FROM deepphe.tumors_by_group
+            WHERE classUri LIKE %s
+              AND negated = %s
+              AND uncertain = %s
+              AND historic = %s
         """
 
         rows = cursor.execute(
@@ -77,7 +86,7 @@ def query_patients_with_tumors(
             continue
 
         # Deserialize bitmaps for this tumor type
-        tumor_bitmaps = [BitMap.deserialize(row[0]) for row in rows]
+        tumor_bitmaps = [_deserialize_bitmap(row[0]) for row in rows]
 
         # Union all bitmaps for this tumor type
         combined_bitmap = tumor_bitmaps[0]
@@ -122,13 +131,12 @@ def query_patients_with_tumors(
         print(f"\nFound {len(sequential_ids)} patients ({operation} operation)")
 
     # Convert sequential IDs to original patient IDs
-    placeholders = ','.join('?' * len(sequential_ids))
-    patient_rows = cursor.execute(f"""
+    patient_rows = cursor.execute("""
         SELECT patient_id
-        FROM patient_id_mapping
-        WHERE sequential_id IN ({placeholders})
+        FROM deepphe.patient_id_mapping
+        WHERE sequential_id = ANY(%s)
         ORDER BY sequential_id
-    """, sequential_ids).fetchall()
+    """, (sequential_ids,)).fetchall()
 
     patient_ids = [row[0] for row in patient_rows]
 
@@ -136,22 +144,22 @@ def query_patients_with_tumors(
     return patient_ids
 
 
-def list_tumor_types(db_path: str, pattern: str | None = None):
+def list_tumor_types(database_url: str, pattern: str | None = None):
     """
     List all unique tumor classUri values in the database.
 
     Args:
-        db_path: Path to SQLite database
+        database_url: PostgreSQL connection URL
         pattern: Optional pattern to filter results
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect(database_url)
     cursor = conn.cursor()
 
     if pattern:
-        query = "SELECT DISTINCT classUri FROM tumors_by_group WHERE classUri LIKE ? ORDER BY classUri"
+        query = "SELECT DISTINCT classUri FROM deepphe.tumors_by_group WHERE classUri LIKE %s ORDER BY classUri"
         rows = cursor.execute(query, (f'%{pattern}%',)).fetchall()
     else:
-        query = "SELECT DISTINCT classUri FROM tumors_by_group ORDER BY classUri"
+        query = "SELECT DISTINCT classUri FROM deepphe.tumors_by_group ORDER BY classUri"
         rows = cursor.execute(query).fetchall()
 
     conn.close()
@@ -237,12 +245,7 @@ Examples:
         help='Pattern to filter tumor type list (use with --list)'
     )
 
-    parser.add_argument(
-        '--db',
-        type=str,
-        default='output/databases/individual/deepphe.sqlite3',
-        help='Path to database (default: output/databases/individual/deepphe.sqlite3)'
-    )
+    parser.add_argument('--database-url', default=None, help='PostgreSQL connection URL')
 
     parser.add_argument(
         '--quiet',
@@ -252,18 +255,11 @@ Examples:
 
     args = parser.parse_args()
 
-    # Resolve database path
-    db_path = Path(args.db)
-    if not db_path.is_absolute():
-        db_path = Path(__file__).resolve().parents[4] / db_path
-
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        return 1
+    database_url = get_database_url(args.database_url)
 
     # List mode
     if args.list:
-        list_tumor_types(str(db_path), args.pattern)
+        list_tumor_types(database_url, args.pattern)
         return 0
 
     # Query mode
@@ -277,13 +273,13 @@ Examples:
         print("="*80)
         print(f"QUERY: Patients with {' {operation} '.join(args.tumor_types)} tumors")
         print("="*80)
-        print(f"Database: {db_path}")
+        print(f"Database: {mask_database_url(database_url)}")
         print(f"Operation: {operation}")
         print(f"Modifiers: negated={args.negated}, uncertain={args.uncertain}, historic={args.historic}")
         print()
 
     patient_ids = query_patients_with_tumors(
-        str(db_path),
+        database_url,
         args.tumor_types,
         operation=operation,
         negated=args.negated,

@@ -1,26 +1,29 @@
-# ADR 0001: SQLite is the only destination
+# ADR 0001: PostgreSQL is the pipeline destination
 
 ## Status
 
-Accepted
+Accepted, replacing the earlier file-based destination decision.
 
 ## Context
 
-Earlier iterations of the project mixed MySQL and SQLite concerns more heavily. That made the write path harder to reason about and increased the amount of mode-specific branching.
+The pipeline needs to load raw DeepPhe blobs, import OMOP-style source data, build lookup
+tables, and create grouped bitmap indexes. Keeping those pieces in one relational server
+reduces file handoff problems and makes local, CI, and deployed runs behave the same way.
 
 ## Decision
 
-All writes go to a single SQLite destination database defined by `SQLITE_DB_PATH`.
+All pipeline writes go to PostgreSQL, selected by `DATABASE_URL` or `--database-url`.
+Application tables are namespaced into:
+
+- `deepphe`
+- `omop`
+- `lookup`
+
+The pipeline may still read from MySQL as a source, but it does not write back to MySQL.
 
 ## Consequences
 
-Positive:
-- one consistent destination model
-- easier local runs and scratch databases
-- easier verification with `sqlite3`
-- fewer cross-database write branches
-
-Tradeoffs:
-- some legacy naming/config still reflects earlier schema-oriented behavior
-- compatibility helpers are still needed in a few places where config is MySQL-shaped
-
+- Developers need a PostgreSQL server for full runs.
+- Local development can use `docker compose up -d postgres`.
+- Tests and CI run against PostgreSQL.
+- Database reset is schema-scoped rather than file deletion.

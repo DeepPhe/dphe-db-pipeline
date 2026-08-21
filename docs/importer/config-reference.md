@@ -55,7 +55,7 @@ Common fields:
 - `key_length`
 
 Notes:
-- In SQLite, prefix lengths from MySQL-style configs may be ignored or adapted.
+- PostgreSQL ignores legacy MySQL prefix-index lengths from `key_length`.
 - Some entries use `destination_tables` with a comma-separated list.
 
 ### `add_lookup_tables`
@@ -180,8 +180,8 @@ Example:
 ## Important caveats
 
 1. `omop-config.js` primarily describes the `csv`/`mysql` path, not JSON mode.
-2. Schema names like `omop` and `lookup` are logical grouping labels retained from earlier implementations; `omop` is not the public name of the database.
-3. Some fields are MySQL-shaped even though the current destination is SQLite.
+2. Schema names like `omop` and `lookup` are real PostgreSQL schemas.
+3. Some fields are MySQL-shaped for historical reasons; the importer maps them to PostgreSQL types.
 4. If you are debugging pipeline behavior, trace `run.py` -> `source/config_processor.py` -> `db/omop/*` helpers.
 
 ## How to work with this file safely
@@ -190,4 +190,4 @@ When revisiting the project:
 1. Start with a single section, not the whole file.
 2. Map each section to the function that consumes it.
 3. Prefer additive edits with tests over broad refactors.
-4. Re-run `uv run python -m unittest discover -s tests` after any config-driven code change.
+4. Re-run `uv run pytest` after any config-driven code change.

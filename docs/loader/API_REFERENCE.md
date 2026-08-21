@@ -1,105 +1,63 @@
-# SQLite API Usage
+# PostgreSQL API Usage
 
-This project uses Python's built-in `sqlite3` module to store files, with optional `zstd` or `lz4` compression for the content column.
+Stage 1 stores DeepPhe source files in PostgreSQL table `deepphe.files`. The
+`content` column is `bytea` and may contain raw, zstd-compressed, or lz4-compressed
+bytes. Use the `encoding` column to decide how to decode each row.
 
-## Basic Usage Example
+## Connect from Python
 
 ```python
-import sqlite3
+import zstandard as zstd
 
-# Open/create database
-conn = sqlite3.connect("./mydb")
-conn.execute("PRAGMA journal_mode=WAL")
-conn.execute('''
-    CREATE TABLE IF NOT EXISTS files (
-        filename TEXT PRIMARY KEY,
-        content  BLOB NOT NULL,
-        encoding TEXT NOT NULL DEFAULT 'raw'
-    )
-''')
+from dphe_db_pipeline.postgres import connect
 
-# Insert a file (overwrites if key already exists)
-conn.execute(
-    "INSERT OR REPLACE INTO files (filename, content, encoding) VALUES (?, ?, ?)",
-    ("example.json", b'{"hello": "world"}', "raw")
-)
-conn.commit()
+with connect("postgresql://dphe:dphe@localhost:55432/dphe") as conn:
+    row = conn.execute(
+        """
+        SELECT content, encoding
+        FROM deepphe.files
+        WHERE filename = %s
+        """,
+        ("example.json",),
+    ).fetchone()
 
-# Retrieve a file
-row = conn.execute(
-    "SELECT content, encoding FROM files WHERE filename = ?",
-    ("example.json",)
-).fetchone()
 content, encoding = row
-print(content)  # b'{"hello": "world"}'
+if encoding == "zstd":
+    content = zstd.ZstdDecompressor().decompress(content)
+elif encoding == "lz4":
+    import lz4.frame
 
-# Check if a key exists
-exists = conn.execute(
-    "SELECT 1 FROM files WHERE filename = ?", ("example.json",)
-).fetchone() is not None
+    content = lz4.frame.decompress(content)
 
-# Delete a key
-conn.execute("DELETE FROM files WHERE filename = ?", ("example.json",))
-conn.commit()
-
-# Count all rows
-count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-print(f"Total files: {count}")
-
-conn.close()
+text = content.decode("utf-8")
 ```
 
-## Key Features
-
-- **Standard library**: No extra dependencies — uses Python's built-in `sqlite3`
-- **Optional compression**: Content stored as `raw`, `zstd`, or `lz4` bytes; encoding column tracks which
-- **Upsert semantics**: `INSERT OR REPLACE` quietly overwrites duplicate keys
-- **WAL mode**: Write-Ahead Logging enabled for better concurrent read performance
-
-## Prefix Queries
-
-```python
-import sqlite3
-
-conn = sqlite3.connect("./mydb")
-
-# All files whose filename starts with a given prefix
-prefix = "PATIENT_ID_"
-rows = conn.execute(
-    "SELECT filename FROM files WHERE filename LIKE ? || '%'",
-    (prefix,)
-).fetchall()
-
-for (filename,) in rows:
-    print(filename)
-
-conn.close()
-```
-
-## Performance Tips
-
-- Enable `PRAGMA cache_size = -524288` (512 MB cache)
-- Enable `PRAGMA mmap_size = 17179869184` (16 GB memory-mapped I/O)
-- Use `PRAGMA journal_mode = WAL` for concurrent reads
-- Use `PRAGMA synchronous = NORMAL` for faster writes with reasonable safety
-- Add an index on `filename` (already the PRIMARY KEY, so indexed by default)
-- Batch inserts inside a single `BEGIN`/`COMMIT` transaction for bulk loads
-
-## Testing
-
-Run the query script to verify data inside the database:
+## Load files
 
 ```bash
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite count ./mydb
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite list  ./mydb --limit 20
-uv run python -m dphe_db_pipeline.loader.tools.query_sqlite get   ./mydb "example.json"
+uv run python -m dphe_db_pipeline.loader.load_to_postgres \
+  --input-dir input/deepphe \
+  --database-url postgresql://dphe:dphe@localhost:55432/dphe
 ```
 
-## Installation
+If `--database-url` is omitted, the loader uses `DATABASE_URL` and then the local
+Docker Compose default.
 
-`sqlite3` is part of the Python standard library.
+## Inspect files
 
-For compression support:
 ```bash
-uv sync
+uv run python -m dphe_db_pipeline.loader.tools.query_postgres count
+uv run python -m dphe_db_pipeline.loader.tools.query_postgres list --limit 20
+uv run python -m dphe_db_pipeline.loader.tools.query_postgres get "example.json"
+uv run python -m dphe_db_pipeline.loader.tools.query_postgres prefix "patient_"
 ```
+
+## Table shape
+
+`deepphe.files` has these columns:
+
+| Column | Type | Notes |
+|---|---|---|
+| `filename` | `text` | Primary key. |
+| `content` | `bytea` | Raw or compressed file bytes. |
+| `encoding` | `text` | `raw`, `zstd`, or `lz4`. |

@@ -1,10 +1,11 @@
 import json
 import logging
 import os
-import sqlite3
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
+
+from dphe_db_pipeline.postgres import LOOKUP_SCHEMA, table_ref
 
 logger = logging.getLogger(__name__)
 
@@ -73,27 +74,29 @@ def _normalize_cancer(value: Any) -> str | None:
     return _CANCER_MAP.get(key)
 
 
-def _ensure_json_mode_tables(cursor: sqlite3.Cursor, conn: sqlite3.Connection) -> None:
+def _ensure_json_mode_tables(cursor: Any, conn: Any) -> None:
+    patient_table = table_ref("calculated_patient_data", LOOKUP_SCHEMA)
+    dx_table = table_ref("calculated_dx_data", LOOKUP_SCHEMA)
     cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS `CALCULATED_PATIENT_DATA` (
-            `PERSON_ID` TEXT PRIMARY KEY,
-            `GENDER` TEXT,
-            `RACE` TEXT,
-            `ETHNICITY` TEXT,
-            `DATE_OF_BIRTH` TEXT
+        f"""
+        CREATE TABLE IF NOT EXISTS {patient_table} (
+            person_id TEXT PRIMARY KEY,
+            gender TEXT,
+            race TEXT,
+            ethnicity TEXT,
+            date_of_birth DATE
         );
         """
     )
     cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS `CALCULATED_DX_DATA` (
-            `PERSON_ID` TEXT PRIMARY KEY,
-            `CODE` TEXT,
-            `VOCAB` TEXT,
-            `DATE` TEXT,
-            `CANCER` TEXT,
-            `AGE_AT_DX` INTEGER
+        f"""
+        CREATE TABLE IF NOT EXISTS {dx_table} (
+            person_id TEXT PRIMARY KEY,
+            code TEXT,
+            vocab TEXT,
+            date DATE,
+            cancer TEXT,
+            age_at_dx INTEGER
         );
         """
     )
@@ -101,69 +104,51 @@ def _ensure_json_mode_tables(cursor: sqlite3.Cursor, conn: sqlite3.Connection) -
 
 
 def _upsert_patient(
-    cursor: sqlite3.Cursor,
-    conn: sqlite3.Connection,
+    cursor: Any,
+    conn: Any,
     person_id: str,
     gender: str | None,
     race: str | None,
     ethnicity: str | None,
     date_of_birth: str | None,
 ) -> tuple[bool, bool]:
+    patient_table = table_ref("calculated_patient_data", LOOKUP_SCHEMA)
     cursor.execute(
-        """
-        UPDATE `CALCULATED_PATIENT_DATA`
-        SET `GENDER` = ?, `RACE` = ?, `ETHNICITY` = ?, `DATE_OF_BIRTH` = ?
-        WHERE `PERSON_ID` = ?;
+        f"""
+        INSERT INTO {patient_table} (person_id, gender, race, ethnicity, date_of_birth)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (person_id) DO UPDATE
+        SET gender = EXCLUDED.gender,
+            race = EXCLUDED.race,
+            ethnicity = EXCLUDED.ethnicity,
+            date_of_birth = EXCLUDED.date_of_birth;
         """,
-        (gender, race, ethnicity, date_of_birth, person_id),
+        (person_id, gender, race, ethnicity, date_of_birth),
     )
-    updated = cursor.rowcount > 0
-
-    cursor.execute(
-        """
-        INSERT INTO `CALCULATED_PATIENT_DATA` (`PERSON_ID`, `GENDER`, `RACE`, `ETHNICITY`, `DATE_OF_BIRTH`)
-        SELECT ?, ?, ?, ?, ?
-        WHERE NOT EXISTS (
-            SELECT 1 FROM `CALCULATED_PATIENT_DATA` WHERE `PERSON_ID` = ?
-        );
-        """,
-        (person_id, gender, race, ethnicity, date_of_birth, person_id),
-    )
-    inserted = cursor.rowcount > 0
     conn.commit()
-    return inserted, updated
+    return cursor.rowcount > 0, False
 
 
 def _upsert_dx(
-    cursor: sqlite3.Cursor,
-    conn: sqlite3.Connection,
+    cursor: Any,
+    conn: Any,
     person_id: str,
     cancer: str | None,
     age_at_dx: int | None,
 ) -> tuple[bool, bool]:
+    dx_table = table_ref("calculated_dx_data", LOOKUP_SCHEMA)
     cursor.execute(
-        """
-        UPDATE `CALCULATED_DX_DATA`
-        SET `CANCER` = ?, `AGE_AT_DX` = ?
-        WHERE `PERSON_ID` = ?;
+        f"""
+        INSERT INTO {dx_table} (person_id, cancer, age_at_dx)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (person_id) DO UPDATE
+        SET cancer = EXCLUDED.cancer,
+            age_at_dx = EXCLUDED.age_at_dx;
         """,
-        (cancer, age_at_dx, person_id),
+        (person_id, cancer, age_at_dx),
     )
-    updated = cursor.rowcount > 0
-
-    cursor.execute(
-        """
-        INSERT INTO `CALCULATED_DX_DATA` (`PERSON_ID`, `CANCER`, `AGE_AT_DX`)
-        SELECT ?, ?, ?
-        WHERE NOT EXISTS (
-            SELECT 1 FROM `CALCULATED_DX_DATA` WHERE `PERSON_ID` = ?
-        );
-        """,
-        (person_id, cancer, age_at_dx, person_id),
-    )
-    inserted = cursor.rowcount > 0
     conn.commit()
-    return inserted, updated
+    return cursor.rowcount > 0, False
 
 
 def _load_json_files(json_path: str) -> Iterable[dict[str, Any]]:
@@ -184,9 +169,9 @@ def _load_json_files(json_path: str) -> Iterable[dict[str, Any]]:
     raise FileNotFoundError(f"JSON_SOURCE_PATH does not exist: {json_path}")
 
 
-def run_json_import(json_path: str, sqlite_conn: sqlite3.Connection, sqlite_cursor: sqlite3.Cursor) -> None:
+def run_json_import(json_path: str, postgres_conn: Any, postgres_cursor: Any) -> None:
     """
-    Import patient demographics JSON payload(s) into SQLite calculated tables.
+    Import patient demographics JSON payload(s) into PostgreSQL calculated tables.
 
     JSON schema shape expected:
     {
@@ -204,7 +189,7 @@ def run_json_import(json_path: str, sqlite_conn: sqlite3.Connection, sqlite_curs
     A bare top-level patient array is also accepted for compatibility with
     older packaged examples.
     """
-    _ensure_json_mode_tables(sqlite_cursor, sqlite_conn)
+    _ensure_json_mode_tables(postgres_cursor, postgres_conn)
 
     patient_inserts = patient_updates = 0
     dx_inserts = dx_updates = 0
@@ -238,8 +223,8 @@ def run_json_import(json_path: str, sqlite_conn: sqlite3.Connection, sqlite_curs
             age_at_dx = _normalize_age(record.get("AgeAtDiagnosis"))
 
             inserted, updated = _upsert_patient(
-                sqlite_cursor,
-                sqlite_conn,
+                postgres_cursor,
+                postgres_conn,
                 person_id,
                 gender,
                 race,
@@ -250,8 +235,8 @@ def run_json_import(json_path: str, sqlite_conn: sqlite3.Connection, sqlite_curs
             patient_updates += int(updated)
 
             inserted, updated = _upsert_dx(
-                sqlite_cursor,
-                sqlite_conn,
+                postgres_cursor,
+                postgres_conn,
                 person_id,
                 cancer,
                 age_at_dx,

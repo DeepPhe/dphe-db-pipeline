@@ -4,9 +4,9 @@ This project imports, derives, and exports OMOP / DeepPhe-style cohort data.
 
 ## Core invariants
 
-1. **SQLite is the only destination database.**
-   - All writes go to `SQLITE_DB_PATH`.
-   - The destination is a single SQLite file.
+1. **PostgreSQL is the only destination database.**
+   - All writes go to `DATABASE_URL`.
+   - The destination uses three schemas: `deepphe`, `omop`, and `lookup`.
 2. **`SOURCE_TYPE` only changes how data is read.**
    - `csv`: read source CSVs
    - `mysql`: read source tables from MySQL using `SELECT`
@@ -29,10 +29,10 @@ CSV files / MySQL / JSON
    ingestion step
         |
         v
-   SQLite destination
-   ├── imported source tables   (csv/mysql only)
-   ├── lookup tables            (ICD_CODES)
-   └── calculated tables        (CALCULATED_*)
+   PostgreSQL destination
+   ├── deepphe.files and extractor outputs
+   ├── omop imported source tables   (csv/mysql only)
+   └── lookup lookup/calculated tables
 ```
 
 ## High-level flow in `run.py`
@@ -40,7 +40,7 @@ CSV files / MySQL / JSON
 `run.py` is the orchestration entrypoint.
 
 1. Load runtime config from `.env` / environment variables
-2. Open SQLite destination connections
+2. Open a PostgreSQL destination connection
 3. Ingest data according to `SOURCE_TYPE`
 4. Drop calculated tables for a fresh rebuild
 5. Run config-driven pipeline steps when source tables exist
@@ -52,7 +52,7 @@ CSV files / MySQL / JSON
 ### `SOURCE_TYPE=csv`
 
 - Read all `*.csv` files from `SOURCE_DIR`
-- Import them into SQLite as source tables
+- Import them into PostgreSQL `omop` source tables
 - Run the full config-driven pipeline:
   - change column types
   - add pre-update indexes
@@ -68,8 +68,8 @@ CSV files / MySQL / JSON
 - For each table:
   - inspect columns with `SELECT * FROM table LIMIT 0`
   - stream rows with `SELECT * FROM table`
-  - copy the table into SQLite
-- Run the same full config-driven pipeline in SQLite
+  - copy the table into PostgreSQL `omop`
+- Run the same full config-driven pipeline in PostgreSQL
 
 ### `SOURCE_TYPE=json`
 
@@ -108,7 +108,7 @@ Primary downstream tables used by exports and reports:
 1. JSON mode is not a full substitute for source-table ingestion.
 2. `omop-config.js` mostly describes the CSV/MySQL source-table pipeline.
 3. `omop` and `lookup` in config are legacy logical group names, not separate destination databases.
-4. Some legacy helper names still reflect an earlier MySQL-centric implementation, but writes now target SQLite.
+4. Table and column names are canonicalized to lowercase PostgreSQL identifiers.
 
 ## Code map
 

@@ -1,36 +1,19 @@
-import sqlite3
+from dphe_db_pipeline.postgres import quote_ident, table_ref
 
 from ..utils.delete_ops import truncate_table
 from ..utils.query_utils import execute_query
 
 
-def _is_sqlite(conn) -> bool:
-    return isinstance(conn, sqlite3.Connection)
-
-
 def _placeholder(conn) -> str:
-    return "?" if _is_sqlite(conn) else "%s"
-
-
-def _quote_ident(name: str) -> str:
-    return f"`{str(name).replace('`', '``')}`"
+    return "%s"
 
 
 def _table_ref(conn, schema: str, table: str) -> str:
-    """
-    MySQL uses schema.table. SQLite mode typically does not unless ATTACH DATABASE aliases exist.
-    We use bare table names in SQLite mode.
-    """
-    if _is_sqlite(conn):
-        return _quote_ident(table)
-    return f"{schema}.{table}"
+    return table_ref(table, schema)
 
 
 def _cursor_buffered_if_supported(conn):
-    # mysql.connector supports buffered=True, sqlite3 does not
-    if _is_sqlite(conn):
-        return conn.cursor()
-    return conn.cursor(buffered=True)
+    return conn.cursor()
 
 
 def _extract_after_last_colon(value):
@@ -53,7 +36,7 @@ def _load_icd_code_prefix_map(cursor, conn, dest_schema, icd_codes_table="ICD_CO
     Build prefix -> list[(cancer, vocab_last_char)] from lookup ICD_CODES.
     """
     table_ref = _table_ref(conn, dest_schema, icd_codes_table)
-    # Avoid MySQL RIGHT() for SQLite; do post-processing in Python.
+    # Avoid MySQL-specific RIGHT(); do suffix handling in Python.
     query = f"SELECT CODE, CANCER, VOCAB FROM {table_ref};"
     cursor.execute(query)
 
@@ -71,11 +54,9 @@ def process_icd_operation(cursor, conn, config):
     """
     Build CALCULATED_PT_ICD_CODES from configured OMOP diagnosis source tables.
 
-    SQLite-safe rewrite:
-    - no buffered=True for sqlite
+    PostgreSQL rewrite:
     - no MySQL LEFT/RIGHT/SUBSTRING_INDEX
-    - no INSERT IGNORE in sqlite
-    - no %s placeholders in sqlite
+    - raw ICD parsing happens in Python
     """
     source_tables_str = config["tables"]
     source_tables = [tbl.strip() for tbl in source_tables_str.split(",") if tbl.strip()]
@@ -93,7 +74,7 @@ def process_icd_operation(cursor, conn, config):
     dest_vocab_column = config["destination_vocab_column"]
     dest_schema = config["destination_schema"]
 
-    truncate_table(cursor, conn, dest_table)
+    truncate_table(cursor, conn, dest_table, schema=dest_schema)
 
     # Load ICD_CODES once and match prefixes in Python (portable and simpler)
     icd_prefix_map = _load_icd_code_prefix_map(cursor, conn, dest_schema, "ICD_CODES")
@@ -101,21 +82,13 @@ def process_icd_operation(cursor, conn, config):
     ph = _placeholder(conn)
     dest_table_ref = _table_ref(conn, dest_schema, dest_table)
 
-    # Use INSERT OR IGNORE in SQLite, INSERT IGNORE in MySQL
-    if _is_sqlite(conn):
-        insert_query = f"""
-        INSERT OR IGNORE INTO {dest_table_ref}
-        ({_quote_ident(dest_person_id_column)}, {_quote_ident(dest_parent_column)},
-         {_quote_ident(dest_date_column)}, {_quote_ident(dest_icd10_cancer_column)},
-         {_quote_ident(dest_vocab_column)})
-        VALUES ({ph}, {ph}, {ph}, {ph}, {ph})
-        """
-    else:
-        insert_query = f"""
-        INSERT IGNORE INTO {dest_table_ref}
-        ({dest_person_id_column}, {dest_parent_column}, {dest_date_column}, {dest_icd10_cancer_column}, {dest_vocab_column})
-        VALUES ({ph}, {ph}, {ph}, {ph}, {ph})
-        """
+    insert_query = f"""
+    INSERT INTO {dest_table_ref}
+    ({quote_ident(dest_person_id_column)}, {quote_ident(dest_parent_column)},
+     {quote_ident(dest_date_column)}, {quote_ident(dest_icd10_cancer_column)},
+     {quote_ident(dest_vocab_column)})
+    VALUES ({ph}, {ph}, {ph}, {ph}, {ph})
+    """
 
     for table in source_tables:
         source_table = table.strip()
@@ -124,32 +97,17 @@ def process_icd_operation(cursor, conn, config):
         src_ref = _table_ref(conn, source_schema, source_table)
 
         # Portable select: raw values only, parse ICD parts in Python
-        if _is_sqlite(conn):
-            if source_date_column_type == "DATE":
-                date_expr = f"s.{_quote_ident(source_date_column)}"
-            else:
-                # SQLite date(...) normalizes text-ish date values where possible
-                date_expr = f"date(s.{_quote_ident(source_date_column)})"
-            select_query = f"""
-            SELECT
-                s.{_quote_ident(source_person_id_column)} AS person_id,
-                s.{_quote_ident(source_code_column)} AS condition_source_value,
-                {date_expr} AS edate
-            FROM {src_ref} AS s
-            WHERE s.{_quote_ident(source_code_column)} LIKE '%ICD%'
-            """
-        else:
-            date_expr = f"s.{source_date_column}"
-            if source_date_column_type != "DATE":
-                date_expr = f"CAST({date_expr} AS DATE)"
-            select_query = f"""
-            SELECT
-                s.{source_person_id_column} AS person_id,
-                s.{source_code_column} AS condition_source_value,
-                {date_expr} AS edate
-            FROM {src_ref} s
-            WHERE s.{source_code_column} LIKE '%ICD%'
-            """
+        date_expr = f"s.{quote_ident(source_date_column)}"
+        if source_date_column_type != "DATE":
+            date_expr = f"NULLIF(BTRIM({date_expr}::text), '')::date"
+        select_query = f"""
+        SELECT
+            s.{quote_ident(source_person_id_column)} AS person_id,
+            s.{quote_ident(source_code_column)} AS condition_source_value,
+            {date_expr} AS edate
+        FROM {src_ref} AS s
+        WHERE s.{quote_ident(source_code_column)} LIKE '%ICD%'
+        """
 
         print(select_query)
 
@@ -203,11 +161,11 @@ def update_calculated_dx_data(curr, conn, icd_versions=None, cancer_types=None):
     try:
         cursor = curr
         insert_query = """
-            INSERT INTO CALCULATED_DX_DATA (PERSON_ID, CODE, VOCAB, DATE, CANCER)
-            SELECT i.PERSON_ID, i.PARENT, i.VOCAB, MIN(i.DATE), i.CANCER
-            FROM CALCULATED_PT_ICD_CODES i
-            GROUP BY i.PERSON_ID, i.PARENT, i.VOCAB, i.CANCER
-            ORDER BY i.PERSON_ID, i.PARENT, i.VOCAB, i.CANCER
+            INSERT INTO lookup.calculated_dx_data (person_id, code, vocab, date, cancer)
+            SELECT i.person_id, i.parent, i.vocab, MIN(i.date), i.cancer
+            FROM lookup.calculated_pt_icd_codes i
+            GROUP BY i.person_id, i.parent, i.vocab, i.cancer
+            ORDER BY i.person_id, i.parent, i.vocab, i.cancer
         """
         execute_query(cursor, conn, insert_query, commit=True)
         return results

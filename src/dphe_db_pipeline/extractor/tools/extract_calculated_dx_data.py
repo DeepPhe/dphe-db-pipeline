@@ -7,90 +7,72 @@ Exports summary bitmaps to output/extraction/data/omop.age_at_dx.csv and output/
 """
 
 import csv
-import sqlite3
 from collections import defaultdict
 from pathlib import Path
 
-
-def get_default_db_path() -> Path:
-    """Return the default path to the DeepPhe OMOP SQLite database."""
-    repo_root = Path(__file__).resolve().parents[4]
-    return repo_root / "output" / "databases" / "individual" / "omop.sqlite3"
+from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 
-def get_patients_by_cancer(db_path: Path) -> dict[str, list[dict]]:
+def get_patients_by_cancer(database_url: str) -> dict[str, list[dict]]:
     """
-    Query the CALCULATED_DX_DATA table and group patients by cancer type.
+    Query lookup.calculated_dx_data and group patients by cancer type.
 
     Args:
-        db_path: Path to the SQLite database file
+        database_url: PostgreSQL connection URL
 
     Returns:
         Dictionary mapping CANCER values to list of patient records
     """
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-
-    # Get all records and group by cancer
-    cursor.execute(
-        "SELECT PERSON_ID, CODE, VOCAB, CANCER, DATE, AGE_AT_DX "
-        "FROM CALCULATED_DX_DATA "
-        "WHERE CANCER IS NOT NULL "
-        "ORDER BY CANCER, PERSON_ID, DATE"
-    )
-    records = cursor.fetchall()
+    with connect(database_url) as conn:
+        cursor = conn.execute(
+            """
+            SELECT person_id, code, vocab, cancer, date, age_at_dx
+            FROM lookup.calculated_dx_data
+            WHERE cancer IS NOT NULL
+            ORDER BY cancer, person_id, date
+            """
+        )
+        records = cursor.fetchall()
 
     # Group records by cancer type
     patients_by_cancer: dict[str, list[dict]] = {}
     for record in records:
-        cancer = record['CANCER']
+        cancer = record[3]
         if cancer not in patients_by_cancer:
             patients_by_cancer[cancer] = []
 
         patients_by_cancer[cancer].append({
-            'PERSON_ID': record['PERSON_ID'],
-            'CODE': record['CODE'],
-            'VOCAB': record['VOCAB'],
-            'DATE': record['DATE'],
-            'AGE_AT_DX': record['AGE_AT_DX']
+            'PERSON_ID': record[0],
+            'CODE': record[1],
+            'VOCAB': record[2],
+            'DATE': record[4],
+            'AGE_AT_DX': record[5],
         })
-
-    conn.close()
 
     return patients_by_cancer
 
 
-def get_unique_patients_by_cancer(db_path: Path) -> dict[str, list[str]]:
+def get_unique_patients_by_cancer(database_url: str) -> dict[str, list[str]]:
     """
     Get unique patients grouped by cancer type.
 
     Args:
-        db_path: Path to the SQLite database file
+        database_url: PostgreSQL connection URL
 
     Returns:
         Dictionary mapping CANCER values to list of unique PERSON_IDs
     """
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.cursor()
-
-    # Get all distinct cancer types
-    cursor.execute("SELECT DISTINCT CANCER FROM CALCULATED_DX_DATA WHERE CANCER IS NOT NULL ORDER BY CANCER")
-    cancer_types = [row[0] for row in cursor.fetchall()]
-
-    # Get unique patients for each cancer type
-    patients_by_cancer: dict[str, list[str]] = {}
-    for cancer in cancer_types:
-        cursor.execute(
-            "SELECT DISTINCT PERSON_ID FROM CALCULATED_DX_DATA WHERE CANCER = ? ORDER BY PERSON_ID",
-            (cancer,)
+    with connect(database_url) as conn:
+        cursor = conn.execute(
+            """
+            SELECT cancer, array_agg(DISTINCT person_id ORDER BY person_id)
+            FROM lookup.calculated_dx_data
+            WHERE cancer IS NOT NULL
+            GROUP BY cancer
+            ORDER BY cancer
+            """
         )
-        patients = [row[0] for row in cursor.fetchall()]
-        patients_by_cancer[cancer] = patients
-
-    conn.close()
-
-    return patients_by_cancer
+        return {str(row[0]): [str(person_id) for person_id in row[1]] for row in cursor.fetchall()}
 
 
 def group_patients_by_age(patients: list[dict]) -> dict[str, set[str]]:
@@ -224,28 +206,21 @@ def main():
     """Main entry point."""
     import argparse
 
-    default_db = get_default_db_path()
     parser = argparse.ArgumentParser(
         description="Extract patients grouped by cancer type from CALCULATED_DX_DATA."
     )
     parser.add_argument(
-        "--database",
-        type=Path,
-        default=default_db,
-        help=f"Path to the DeepPhe OMOP SQLite database (default: {default_db}).",
+        "--database-url",
+        default=None,
+        help="PostgreSQL connection URL. Defaults to DATABASE_URL or the local Compose database.",
     )
     args = parser.parse_args()
 
-    db_path: Path = args.database.resolve()
-
-    if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        raise SystemExit(1)
-
-    print(f"Connecting to database: {db_path}")
+    database_url = get_database_url(args.database_url)
+    print(f"Connecting to database: {mask_database_url(database_url)}")
 
     # Get patients by cancer
-    patients_by_cancer = get_patients_by_cancer(db_path)
+    patients_by_cancer = get_patients_by_cancer(database_url)
 
     # Display results
     display_results(patients_by_cancer)

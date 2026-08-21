@@ -16,7 +16,7 @@ The code:
 - discovers tables with `SHOW TABLES`
 - inspects columns with `SELECT * FROM table LIMIT 0`
 - streams rows with `SELECT * FROM table`
-- recreates the data in SQLite
+- recreates the data in PostgreSQL
 
 ## Consequences
 

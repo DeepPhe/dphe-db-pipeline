@@ -1,62 +1,63 @@
 #!/usr/bin/env python3
-"""
-Check the actual number of distinct patients in a database
-Patient IDs are filenames without underscores
-"""
-import sqlite3
-import sys
+"""Check the actual number of distinct patients in deepphe.files."""
+
+from __future__ import annotations
+
+import argparse
+
+from dphe_db_pipeline.postgres import connect, fetchone_required, get_database_url
 
 
-def check_patients(db_path: str):
-    conn = sqlite3.connect(db_path)
+def check_patients(database_url: str | None = None):
+    conn = connect(get_database_url(database_url))
     cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT DISTINCT
+                CASE
+                    WHEN POSITION('_' IN filename) > 0 THEN
+                        CASE
+                            WHEN SUBSTRING(filename FROM GREATEST(POSITION('_' IN filename) - 5, 1) FOR 5) = '.json'
+                            THEN SUBSTRING(filename FROM 1 FOR POSITION('_' IN filename) - 1)
+                            ELSE SUBSTRING(filename FROM 1 FOR POSITION('_' IN filename) - 1) || '.json'
+                        END
+                    WHEN POSITION('.json' IN filename) > 0 THEN filename
+                    ELSE filename || '.json'
+                END AS patient_id
+            FROM deepphe.files
+            WHERE POSITION('_' IN filename) > 0
+            ORDER BY patient_id
+            """
+        )
+        patient_ids = [row[0] for row in cursor.fetchall()]
 
-    # Get distinct patient IDs (first part of filename before underscore, with .json)
-    cursor.execute('''
-        SELECT DISTINCT
-            CASE
-                -- If filename has underscore, get part before first underscore
-                WHEN INSTR(filename, '_') > 0 THEN
-                    CASE
-                        -- If the part before underscore ends with .json, keep it
-                        WHEN SUBSTR(filename, INSTR(filename, '_') - 5, 5) = '.json'
-                        THEN SUBSTR(filename, 1, INSTR(filename, '_') - 1)
-                        -- Otherwise add .json extension
-                        ELSE SUBSTR(filename, 1, INSTR(filename, '_') - 1) || '.json'
-                    END
-                -- If no underscore, ensure it ends with .json
-                WHEN INSTR(filename, '.json') > 0 THEN filename
-                ELSE filename || '.json'
-            END as patient_id
-        FROM files
-        WHERE INSTR(filename, '_') > 0  -- Only look at files with underscores
-        ORDER BY patient_id
-    ''')
+        print(f"Total unique patient IDs (with .json extension): {len(patient_ids)}")
+        if patient_ids:
+            print("\nFirst 10 patients:")
+            for index, patient_id in enumerate(patient_ids[:10], 1):
+                print(f"  {index}. {patient_id}")
 
-    patient_ids = [row[0] for row in cursor.fetchall()]
+            if len(patient_ids) > 10:
+                print("\nLast 10 patients:")
+                for index, patient_id in enumerate(patient_ids[-10:], len(patient_ids) - 9):
+                    print(f"  {index}. {patient_id}")
+        else:
+            print("\nNo patient IDs found")
 
-    print(f"Database: {db_path}")
-    print(f"Total unique patient IDs (with .json extension): {len(patient_ids)}")
+        total_files = fetchone_required(conn.execute("SELECT COUNT(*) FROM deepphe.files"))[0]
+        print(f"\nTotal files in database: {total_files}")
+    finally:
+        conn.close()
 
-    if patient_ids:
-        print("\nFirst 10 patients:")
-        for i, pid in enumerate(patient_ids[:10]):
-            print(f"  {i+1}. {pid}")
 
-        if len(patient_ids) > 10:
-            print("\nLast 10 patients:")
-            for i, pid in enumerate(patient_ids[-10:]):
-                print(f"  {len(patient_ids)-9+i}. {pid}")
-    else:
-        print("\nNo patient IDs found")
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database-url", default=None, help="PostgreSQL DATABASE_URL.")
+    args = parser.parse_args()
+    check_patients(args.database_url)
+    return 0
 
-    # Also show total files
-    cursor.execute('SELECT COUNT(*) FROM files')
-    total_files = cursor.fetchone()[0]
-    print(f"\nTotal files in database: {total_files}")
-
-    conn.close()
 
 if __name__ == "__main__":
-    db_path = sys.argv[1] if len(sys.argv) > 1 else "output/databases/individual/deepphe_100.sqlite3"
-    check_patients(db_path)
+    raise SystemExit(main())

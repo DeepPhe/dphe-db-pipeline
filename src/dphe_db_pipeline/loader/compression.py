@@ -1,4 +1,4 @@
-"""Compression helpers for Stage 1 SQLite blob storage."""
+"""Compression helpers for Stage 1 PostgreSQL bytea storage."""
 
 from __future__ import annotations
 

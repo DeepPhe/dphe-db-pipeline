@@ -1,98 +1,55 @@
-# Troubleshooting
+# Importer troubleshooting
 
-## `SOURCE_TYPE` is invalid
+## Cannot connect to PostgreSQL
 
-Symptom:
-- startup fails or prints that `SOURCE_TYPE` must be one of `csv`, `mysql`, or `json`
-
-Fix:
-- check `.env`
-- check one-off environment overrides
-- check the `--source-type` CLI flag
-
-## CSV run says `SOURCE_DIR` does not exist
-
-Symptom:
-- `run.py` prints an error about `SOURCE_DIR`
-
-Fix:
-- verify the path exists
-- pass `--source-dir /actual/path` or `SOURCE_DIR=/actual/path` for a one-off run
-- ensure the directory contains `.csv` files
-
-## MySQL run connects but no useful tables appear in SQLite
-
-Symptom:
-- MySQL connection succeeds, but downstream tables are missing
-
-Fix:
-- inspect the source database directly to confirm the expected tables exist
-- confirm `MYSQL_DATABASE` points at the source schema you intend to copy
-- remember that this code runs `SHOW TABLES` and then `SELECT *` per discovered table
-
-## JSON run finishes but expected source tables are missing
-
-Symptom:
-- you only see `CALCULATED_*` tables after a JSON run
-
-Explanation:
-- this is expected
-- JSON mode does not recreate imported source tables
-
-## JSON run imports fewer rows than expected
-
-Common causes:
-- some records are missing `PatientID`
-- the payload does not contain a top-level `patients` list
-- duplicate `PatientID` values are being upserted into one row per patient
-
-Checks:
+Start the local database:
 
 ```bash
-sqlite3 output/databases/individual/omop.sqlite3 "SELECT COUNT(*) FROM CALCULATED_PATIENT_DATA;"
+docker compose up -d postgres
+docker compose ps postgres
 ```
+
+Then confirm the URL:
 
 ```bash
-sqlite3 output/databases/individual/omop.sqlite3 "SELECT COUNT(*) FROM CALCULATED_DX_DATA;"
+export DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe
+psql "$DATABASE_URL" -c "SELECT 1;"
 ```
 
-## Dates are missing in JSON mode
+## Source mode is rejected
 
-Symptom:
-- `DATE_OF_BIRTH` is `NULL` for some imported patients
+`SOURCE_TYPE` must be one of `json`, `csv`, or `mysql`. The importer no longer accepts
+legacy destination database path settings; use `DATABASE_URL`.
 
-Explanation:
-- JSON mode only normalizes recognized date formats
-- supported values currently include `MM-DD-YYYY` and `YYYY-MM-DD`
-- invalid values are set to `NULL`
+## CSV import creates tables but calculated output is empty
 
-## Cancer values are missing in JSON mode
+Check that `SOURCE_DIR` points to the expected CSV directory and that the table/column names
+match the importer configuration:
 
-Symptom:
-- `CANCER` is `NULL`
+```bash
+psql "$DATABASE_URL" -c "\\dt omop.*"
+psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_patient_data;"
+psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_dx_data;"
+```
 
-Explanation:
-- only recognized values map cleanly today:
-  - `BreastCancer` -> `B`
-  - `OvarianCancer` -> `O`
-  - `Melanoma` -> `M`
-- unrecognized values are stored as `NULL`
+CSV filenames become lowercase table names in the `omop` schema.
 
-## Missing tables during reporting/export
+## MySQL import connects but no useful tables appear
 
-Symptom:
-- exports or reports fail because calculated tables do not exist
+The MySQL connection is read-only and used only as a source. Make sure the selected
+`MYSQL_DATABASE` contains the expected source tables and that the configured user can run
+`SELECT` against them.
 
-Fix:
-- confirm you ran the correct source mode first
-- confirm you are pointing at the correct `SQLITE_DB_PATH`
-- inspect the destination DB with `.tables`
+## JSON import is empty
 
-## The repo is hard to re-understand after time away
+Confirm `JSON_SOURCE_PATH` points to a file or directory containing patient JSON matching
+the schema in `src/dphe_db_pipeline/omop_importer/schemas/`.
 
-Recommended order:
-1. `README.md`
-2. `docs/importer/architecture.md`
-3. `docs/importer/config-reference.md`
-4. `omop_importer/run.py`
-5. `omop_importer/source/config_processor.py`
+## Stage 3 lacks OMOP facets
+
+Stage 3 reads from:
+
+- `lookup.calculated_patient_data`
+- `lookup.calculated_dx_data`
+
+If the `deepphe.omop_*` tables are missing or empty, verify those lookup tables first.
