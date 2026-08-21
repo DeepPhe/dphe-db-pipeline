@@ -13,6 +13,7 @@ from pathlib import Path
 from dphe_db_pipeline import postgres as pg
 from dphe_db_pipeline.omop_importer import cdm
 from dphe_db_pipeline.omop_importer.cdm import concepts
+from dphe_db_pipeline.omop_importer.cdm.build import build_cdm
 from dphe_db_pipeline.omop_importer.cdm.vocabulary import load_vocabulary
 from dphe_db_pipeline.omop_importer.etl.pipeline import run_etl
 
@@ -137,5 +138,56 @@ def test_etl_produces_referentially_valid_cdm(pg_database_url: str, tmp_path: Pa
             "JOIN omop.note_nlp nlp USING (note_id)"
         ).fetchone()
         assert row == ("fake_patient1", "fake_patient1_26062026160543_D_1", "metastatic")
+    finally:
+        conn.close()
+
+
+def test_build_cdm_orchestrates_full_rebuild(pg_database_url: str, tmp_path: Path) -> None:
+    vocab_dir = _write_consistent_vocab(tmp_path)
+
+    # Stage source data (loader + importer stages), then run the full CDM build.
+    conn = pg.connect(pg_database_url)
+    try:
+        _stage_source_data(conn)
+    finally:
+        conn.close()
+
+    result = build_cdm(pg_database_url, vocab_dir=str(vocab_dir))
+    assert result["constraints_applied"] is True
+    assert result["etl"]["person"]["inserted"] == 1
+    assert result["etl"]["note"]["note_nlp"] == 1
+
+    # Constraints are actually present in the database after the build.
+    conn = pg.connect(pg_database_url)
+    try:
+        fk = conn.execute(
+            "SELECT count(*) FROM information_schema.table_constraints "
+            "WHERE table_schema='omop' AND constraint_type='FOREIGN KEY'"
+        ).fetchone()[0]
+        assert fk > 0
+        assert conn.execute("SELECT count(*) FROM omop.note_nlp").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_build_cdm_without_vocabulary_skips_constraints(pg_database_url: str) -> None:
+    conn = pg.connect(pg_database_url)
+    try:
+        _stage_source_data(conn)
+    finally:
+        conn.close()
+
+    # No vocab dir -> CDM-shaped, constraints skipped, ETL still runs.
+    result = build_cdm(pg_database_url, vocab_dir=None)
+    assert result["constraints_applied"] is False
+    assert result["etl"]["person"]["inserted"] == 1
+
+    conn = pg.connect(pg_database_url)
+    try:
+        fk = conn.execute(
+            "SELECT count(*) FROM information_schema.table_constraints "
+            "WHERE table_schema='omop' AND constraint_type='FOREIGN KEY'"
+        ).fetchone()[0]
+        assert fk == 0
     finally:
         conn.close()
