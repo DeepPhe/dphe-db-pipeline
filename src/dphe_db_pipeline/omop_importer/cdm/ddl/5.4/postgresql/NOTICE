@@ -1,0 +1,14 @@
+This directory contains files vendored from the OHDSI CommonDataModel project:
+
+    OHDSI Common Data Model
+    https://github.com/OHDSI/CommonDataModel
+    Copyright OHDSI (Observational Health Data Sciences and Informatics)
+    Licensed under the Apache License, Version 2.0.
+
+The files (OMOPCDM_postgresql_5.4_ddl.sql, OMOPCDM_postgresql_5.4_primary_keys.sql,
+OMOPCDM_postgresql_5.4_constraints.sql, OMOPCDM_postgresql_5.4_indices.sql) are
+redistributed unmodified from inst/ddl/5.4/postgresql/ at release v5.4.2
+(commit aa047a3c620b5c842b4370a0c965e2aa72203b1d).
+
+A copy of the Apache License, Version 2.0 is available at:
+    http://www.apache.org/licenses/LICENSE-2.0
