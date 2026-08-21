@@ -86,18 +86,14 @@ def build_conditions(
     person_table = table_ref("person", schema)
     note_table = table_ref("note", schema)
 
-    year_of_birth = {
-        pid: yob
-        for pid, yob in conn.execute(
-            f"SELECT person_id, year_of_birth FROM {person_table}"
-        ).fetchall()
-    }
-    earliest_note = {
-        pid: start
-        for pid, start in conn.execute(
+    year_of_birth = dict(
+        conn.execute(f"SELECT person_id, year_of_birth FROM {person_table}").fetchall()
+    )
+    earliest_note = dict(
+        conn.execute(
             f"SELECT person_id, MIN(note_date) FROM {note_table} GROUP BY person_id"
         ).fetchall()
-    }
+    )
 
     dx_rows = conn.execute(
         f"SELECT person_id, cancer, age_at_dx, date FROM {dx_table} WHERE person_id IS NOT NULL"

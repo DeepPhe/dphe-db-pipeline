@@ -59,7 +59,7 @@ def _copy_file(conn: Connection, path: Path, table: str, schema: str) -> int:
     )
     with conn.cursor() as cur:
         cur.execute(f"TRUNCATE {ref}")
-        with open(path, "r", encoding="utf-8") as fh, cur.copy(copy_sql) as copy:
+        with open(path, encoding="utf-8") as fh, cur.copy(copy_sql) as copy:
             while chunk := fh.read(1 << 20):
                 copy.write(chunk)
         count = cur.execute(f"SELECT count(*) FROM {ref}").fetchone()[0]

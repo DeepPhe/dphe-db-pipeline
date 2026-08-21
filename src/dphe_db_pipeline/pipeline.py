@@ -125,6 +125,17 @@ def _run_extractor(
     logger.info("Stage 3 complete.")
 
 
+def _run_cdm_build(database_url: str, vocab_dir: Path | None) -> None:
+    from dphe_db_pipeline.omop_importer.cdm.build import build_cdm
+
+    logger.info("=" * 60)
+    logger.info("STAGE 4 - OMOP CDM 5.4 build")
+    logger.info("=" * 60)
+
+    build_cdm(database_url, vocab_dir=str(vocab_dir) if vocab_dir else None)
+    logger.info("Stage 4 complete.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -247,6 +258,24 @@ def build_parser() -> argparse.ArgumentParser:
             "tolerate more errors; 1 ignores errors as long as at least one file loads."
         ),
     )
+    parser.add_argument(
+        "--build-cdm",
+        action="store_true",
+        help=(
+            "Run Stage 4: build the canonical OMOP CDM 5.4 instance in the omop schema "
+            "(structure + ETL). Foreign-key constraints require --vocab-dir."
+        ),
+    )
+    parser.add_argument(
+        "--vocab-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Directory of Athena vocabulary CSVs for Stage 4. Loading a vocabulary is required "
+            "to apply CDM foreign-key constraints; implies --build-cdm."
+        ),
+    )
     return parser
 
 
@@ -354,6 +383,12 @@ def main() -> int:
                 database_url=database_url,
                 output_dir=output_dir,
                 skip_clean=args.skip_clean,
+            )
+
+        if args.build_cdm or args.vocab_dir:
+            _run_cdm_build(
+                database_url=database_url,
+                vocab_dir=args.vocab_dir.resolve() if args.vocab_dir else None,
             )
     except Exception as exc:
         logger.error("Pipeline failed: %s", exc, exc_info=True)
