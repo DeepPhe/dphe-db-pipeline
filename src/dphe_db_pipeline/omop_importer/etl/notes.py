@@ -22,6 +22,7 @@ from psycopg import Connection
 from dphe_db_pipeline.extractor.stored_content import decode_stored_content
 from dphe_db_pipeline.omop_importer.cdm import concepts
 from dphe_db_pipeline.omop_importer.etl import ids
+from dphe_db_pipeline.omop_importer.etl.crosswalk import ConceptResolver
 from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, OMOP_SCHEMA, table_ref
 
 logger = logging.getLogger(__name__)
@@ -88,13 +89,15 @@ def build_notes(
     conn: Connection,
     allocator: ids.IdAllocator,
     *,
+    resolver: ConceptResolver | None = None,
     schema: str = OMOP_SCHEMA,
     deepphe_schema: str = DEEPPHE_SCHEMA,
 ) -> NotesResult:
     """Populate ``omop.note`` and ``omop.note_nlp`` from stored DeepPhe documents.
 
     ``build_person`` must have run first so patient ids resolve to allocated ``person_id`` values;
-    documents for an unknown/dropped person are skipped.
+    documents for an unknown/dropped person are skipped. When a ``resolver`` is given, each mention's
+    ``classUri`` is mapped to a standard ``note_nlp_concept_id`` (else it defaults to 0).
     """
     note_table = table_ref("note", schema)
     note_nlp_table = table_ref("note_nlp", schema)
@@ -165,6 +168,7 @@ def build_notes(
             # CDM lexical_variant is varchar(250); keep the extracted term within the limit.
             lexical = lexical[:_LEXICAL_MAX]
 
+            concept_id = resolver.classuri(mention.get("classUri")) if resolver else concepts.NO_MATCHING_CONCEPT
             note_nlp_id = allocator.allocate(ids.NOTE_NLP, str(mention.get("id") or f"{doc_id}:{begin}:{end}"))
             conn.execute(
                 f"""
@@ -180,7 +184,7 @@ def build_notes(
                     snippet,
                     offset,
                     lexical,
-                    concepts.NO_MATCHING_CONCEPT,  # crosswalk follow-up
+                    concept_id,
                     "DeepPhe",
                     nlp_date,
                     "N" if mention.get("negated") else "Y",

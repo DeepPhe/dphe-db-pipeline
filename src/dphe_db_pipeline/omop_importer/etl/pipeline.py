@@ -15,7 +15,12 @@ from psycopg import Connection
 
 from dphe_db_pipeline.omop_importer.cdm import concepts
 from dphe_db_pipeline.omop_importer.cdm.schema import CDM_VERSION
+from dphe_db_pipeline.omop_importer.etl.attributes import build_attributes
 from dphe_db_pipeline.omop_importer.etl.clinical import build_conditions, build_observation_period
+from dphe_db_pipeline.omop_importer.etl.crosswalk import (
+    ConceptResolver,
+    build_source_to_concept_map,
+)
 from dphe_db_pipeline.omop_importer.etl.ids import IdAllocator
 from dphe_db_pipeline.omop_importer.etl.notes import build_notes
 from dphe_db_pipeline.omop_importer.etl.person import build_person
@@ -72,18 +77,25 @@ def run_etl(
     """Run all DeepPhe -> CDM mappers in order and return a summary of row counts."""
     allocator = IdAllocator(conn)
 
+    # Build the concept crosswalk first so mappers can resolve DeepPhe codes to standard concepts.
+    source_codes = build_source_to_concept_map(conn, schema=schema, deepphe_schema=deepphe_schema)
+    resolver = ConceptResolver(conn, schema=schema)
+
     person = build_person(conn, allocator, schema=schema, staging_schema=staging_schema)
-    notes = build_notes(conn, allocator, schema=schema, deepphe_schema=deepphe_schema)
+    notes = build_notes(conn, allocator, resolver=resolver, schema=schema, deepphe_schema=deepphe_schema)
     observation_period = build_observation_period(conn, allocator, schema=schema)
     conditions = build_conditions(conn, allocator, schema=schema, staging_schema=staging_schema)
+    attributes = build_attributes(conn, allocator, resolver, schema=schema, deepphe_schema=deepphe_schema)
     populate_cdm_source(conn, schema=schema)
 
     summary = {
+        "source_to_concept_map": {"source_codes": source_codes},
         "person": asdict(person),
         "note": {"notes": notes.notes, "note_nlp": notes.note_nlp,
                  "skipped_no_person": notes.skipped_no_person},
         "observation_period": asdict(observation_period),
         "condition_occurrence": asdict(conditions),
+        "attributes": asdict(attributes),
     }
     logger.info("ETL summary: %s", summary)
     return summary

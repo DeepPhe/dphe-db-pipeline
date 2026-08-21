@@ -77,6 +77,10 @@ def test_real_example_builds_referentially_valid_cdm(pg_database_url: str, tmp_p
     assert result["constraints_applied"] is True
     assert result["etl"]["person"]["inserted"] > 0
     assert result["etl"]["note"]["note_nlp"] > 0
+    # attributes and crosswalk populate their CDM tables too
+    assert result["etl"]["attributes"]["measurements"] > 0
+    assert result["etl"]["attributes"]["observations"] > 0
+    assert result["etl"]["source_to_concept_map"]["source_codes"] > 0
 
     conn = pg.connect(pg_database_url)
     try:
