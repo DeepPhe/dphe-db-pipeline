@@ -18,16 +18,22 @@ from dphe_db_pipeline.omop_importer.cdm.schema import (
     render_ddl,
     reset_omop,
 )
+from dphe_db_pipeline.omop_importer.cdm.vocabulary import (
+    VOCAB_FILE_TABLES,
+    load_vocabulary,
+)
 
 __all__ = [
     "CDM_COMMIT",
     "CDM_RELEASE",
     "CDM_VERSION",
+    "VOCAB_FILE_TABLES",
     "apply_constraints",
     "apply_ddl",
     "apply_indices",
     "apply_primary_keys",
     "cdm_table_names",
+    "load_vocabulary",
     "render_ddl",
     "reset_omop",
 ]
