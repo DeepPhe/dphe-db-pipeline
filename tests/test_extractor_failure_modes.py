@@ -3,19 +3,14 @@ from unittest.mock import patch
 
 from dphe_db_pipeline.extractor.generate_patient_summaries import main as summaries_main
 from dphe_db_pipeline.extractor.import_parsed_data import DatabaseImporter
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
 from dphe_db_pipeline.postgres import connect
 
 
-def test_drop_all_tables_removes_omop_bitmap_tables(pg_database_url: str) -> None:
+def test_drop_all_tables_removes_lookup_summary_bitmap_tables(pg_database_url: str) -> None:
     conn = connect(pg_database_url)
     try:
-        for table_name in (
-            "omop_age_at_dx",
-            "omop_gender",
-            "omop_race",
-            "omop_ethnicity",
-            "omop_cancers",
-        ):
+        for table_name in LOOKUP_SUMMARY_TABLE_NAMES:
             conn.execute(f"CREATE TABLE deepphe.{table_name} (id INTEGER PRIMARY KEY)")
         conn.commit()
     finally:
@@ -39,13 +34,7 @@ def test_drop_all_tables_removes_omop_bitmap_tables(pg_database_url: str) -> Non
     finally:
         conn.close()
 
-    assert not {
-        "omop_age_at_dx",
-        "omop_gender",
-        "omop_race",
-        "omop_ethnicity",
-        "omop_cancers",
-    }.intersection(remaining_tables)
+    assert not set(LOOKUP_SUMMARY_TABLE_NAMES).intersection(remaining_tables)
 
 
 def test_generate_patient_summaries_cli_fails_when_no_rows_written(

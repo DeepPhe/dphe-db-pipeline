@@ -5,7 +5,7 @@ Covers the CSV -> PostgreSQL table step behind ``--source-type csv``
 table creation from the CSV header, row insertion, and drop-and-recreate on
 re-import.
 
-The downstream config-driven OMOP transforms (change_column_types, ICD lookup
+The downstream config-driven lookup transforms (change_column_types, ICD lookup
 loading and translation, concept translation) are a separate integration
 concern and are not exercised here -- see TODO.md.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dphe_db_pipeline.omop_importer.source.config_processor import process_csv_file
-from dphe_db_pipeline.postgres import connect
+from dphe_db_pipeline.postgres import STAGING_SCHEMA, connect
 
 
 def _ingest(database_url: str, csv_path: Path) -> None:
@@ -51,7 +51,7 @@ def test_process_csv_file_creates_table_and_inserts_rows(
                 """
                 SELECT column_name
                 FROM information_schema.columns
-                WHERE table_schema = 'omop'
+                WHERE table_schema = 'staging'
                   AND table_name = 'demographic_brcaovca_vw'
                 ORDER BY ordinal_position
                 """
@@ -59,13 +59,22 @@ def test_process_csv_file_creates_table_and_inserts_rows(
         ]
         rows = conn.execute(
             "SELECT PERSON_ID, GENDER_CONCEPT_ID, YEAR_OF_BIRTH "
-            "FROM omop.DEMOGRAPHIC_BRCAOVCA_VW ORDER BY PERSON_ID"
+            f"FROM {STAGING_SCHEMA}.DEMOGRAPHIC_BRCAOVCA_VW ORDER BY PERSON_ID"
         ).fetchall()
+        omop_leak = conn.execute(
+            """
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'omop'
+              AND table_name = 'demographic_brcaovca_vw'
+            """
+        ).fetchone()
     finally:
         conn.close()
 
     assert cols == ["person_id", "gender_concept_id", "year_of_birth"]
     assert rows == [("1", "8532", "1960"), ("2", "8507", "1972")]
+    assert omop_leak is None
 
 
 def test_process_csv_file_recreates_table_on_reimport(
@@ -81,7 +90,7 @@ def test_process_csv_file_recreates_table_on_reimport(
 
     conn = connect(pg_database_url)
     try:
-        count = conn.execute("SELECT COUNT(*) FROM omop.SRC").fetchone()[0]
+        count = conn.execute(f"SELECT COUNT(*) FROM {STAGING_SCHEMA}.SRC").fetchone()[0]
     finally:
         conn.close()
 

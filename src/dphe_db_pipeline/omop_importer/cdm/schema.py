@@ -1,6 +1,6 @@
-"""Render and apply the vendored OHDSI OMOP CDM 5.4 PostgreSQL DDL.
+"""Render and apply the vendored OHDSI OMOP CDM 5.5 PostgreSQL DDL.
 
-The four DDL files under ``ddl/5.4/postgresql/`` are vendored verbatim from OHDSI with the
+The four DDL files under ``ddl/5.5/postgresql/`` are vendored verbatim from OHDSI with the
 upstream ``@cdmDatabaseSchema`` placeholder intact. This module substitutes the target schema
 and applies the scripts in the OHDSI-canonical order.
 
@@ -26,9 +26,9 @@ from dphe_db_pipeline.postgres import OMOP_SCHEMA, quote_ident
 
 logger = logging.getLogger(__name__)
 
-CDM_VERSION = "5.4"
-CDM_RELEASE = "v5.4.2"
-CDM_COMMIT = "aa047a3c620b5c842b4370a0c965e2aa72203b1d"
+CDM_VERSION = "5.5"
+CDM_RELEASE = "v5.5.0"
+CDM_COMMIT = "ba3dc1b651cc243279052bca3d051485c3ec1136"
 
 _PLACEHOLDER = "@cdmDatabaseSchema"
 _DDL_DIR = Path(__file__).resolve().parent / "ddl" / CDM_VERSION / "postgresql"
@@ -113,7 +113,7 @@ def reset_omop(conn: Connection, schema: str = OMOP_SCHEMA) -> None:
 
 
 def apply_ddl(conn: Connection, schema: str = OMOP_SCHEMA) -> int:
-    """Create the 39 CDM tables in ``schema``."""
+    """Create the CDM tables in ``schema``."""
     return _run_script(conn, render_ddl(_read(DDL_FILE), schema), label="CDM ddl")
 
 

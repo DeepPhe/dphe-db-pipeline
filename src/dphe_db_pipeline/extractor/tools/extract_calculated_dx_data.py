@@ -3,13 +3,15 @@
 Script to extract patients grouped by cancer type from CALCULATED_DX_DATA table.
 
 Queries the CALCULATED_DX_DATA table and returns all patients for each distinct CANCER value.
-Exports summary bitmaps to output/extraction/data/omop.age_at_dx.csv and output/extraction/data/omop_cancers.csv.
+Exports summary bitmaps to output/extraction/data/lookup_age_at_dx_by_group.csv and
+output/extraction/data/lookup_cancers_by_group.csv.
 """
 
 import csv
 from collections import defaultdict
 from pathlib import Path
 
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLES
 from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 
@@ -41,13 +43,15 @@ def get_patients_by_cancer(database_url: str) -> dict[str, list[dict]]:
         if cancer not in patients_by_cancer:
             patients_by_cancer[cancer] = []
 
-        patients_by_cancer[cancer].append({
-            'PERSON_ID': record[0],
-            'CODE': record[1],
-            'VOCAB': record[2],
-            'DATE': record[4],
-            'AGE_AT_DX': record[5],
-        })
+        patients_by_cancer[cancer].append(
+            {
+                "PERSON_ID": record[0],
+                "CODE": record[1],
+                "VOCAB": record[2],
+                "DATE": record[4],
+                "AGE_AT_DX": record[5],
+            }
+        )
 
     return patients_by_cancer
 
@@ -80,16 +84,18 @@ def group_patients_by_age(patients: list[dict]) -> dict[str, set[str]]:
     age_groups: defaultdict[str, set[str]] = defaultdict(set)
 
     for patient in patients:
-        raw_age = patient.get('AGE_AT_DX')
+        raw_age = patient.get("AGE_AT_DX")
         age_value = "UNKNOWN" if raw_age is None else str(raw_age)
-        age_groups[age_value].add(str(patient['PERSON_ID']))
+        age_groups[age_value].add(str(patient["PERSON_ID"]))
 
     return dict(age_groups)
 
 
 def aggregate_age_groups(patients_by_cancer: dict[str, list[dict]]) -> dict[str, set[str]]:
     """Aggregate age groups across all cancers."""
-    all_patients = [patient for patient_list in patients_by_cancer.values() for patient in patient_list]
+    all_patients = [
+        patient for patient_list in patients_by_cancer.values() for patient in patient_list
+    ]
     return group_patients_by_age(all_patients)
 
 
@@ -102,12 +108,13 @@ def aggregate_cancer_groups(patients_by_cancer: dict[str, list[dict]]) -> dict[s
         if cancer not in cancer_groups:
             cancer_groups[cancer] = set()
         for patient in patients:
-            cancer_groups[cancer].add(str(patient['PERSON_ID']))
+            cancer_groups[cancer].add(str(patient["PERSON_ID"]))
     return cancer_groups
 
 
 def sort_age_groups(age_groups: dict[str, set[str]]):
     """Return age groups sorted numerically when possible, otherwise lexicographically."""
+
     def sort_key(item):
         age_value, _ = item
         try:
@@ -132,11 +139,13 @@ def export_age_groups_to_csv(age_groups: dict[str, set[str]], output_file: Path)
         writer.writeheader()
 
         for age_value, patient_ids in sort_age_groups(age_groups):
-            writer.writerow({
-                "age_at_dx": age_value,
-                "num_patients": len(patient_ids),
-                "patient_ids": ", ".join(sorted(patient_ids)),
-            })
+            writer.writerow(
+                {
+                    "age_at_dx": age_value,
+                    "num_patients": len(patient_ids),
+                    "patient_ids": ", ".join(sorted(patient_ids)),
+                }
+            )
 
 
 def export_cancer_groups_to_csv(cancer_groups: dict[str, set[str]], output_file: Path) -> None:
@@ -148,11 +157,13 @@ def export_cancer_groups_to_csv(cancer_groups: dict[str, set[str]], output_file:
         writer.writeheader()
 
         for cancer_value, patient_ids in sort_cancer_groups(cancer_groups):
-            writer.writerow({
-                "cancer": cancer_value,
-                "num_patients": len(patient_ids),
-                "patient_ids": ", ".join(sorted(patient_ids)),
-            })
+            writer.writerow(
+                {
+                    "cancer": cancer_value,
+                    "num_patients": len(patient_ids),
+                    "patient_ids": ", ".join(sorted(patient_ids)),
+                }
+            )
 
 
 def display_results(patients_by_cancer: dict[str, list[dict]]) -> None:
@@ -162,24 +173,24 @@ def display_results(patients_by_cancer: dict[str, list[dict]]) -> None:
     Args:
         patients_by_cancer: Dictionary mapping CANCER values to patient records
     """
-    print("="*80)
+    print("=" * 80)
     print("CALCULATED_DX_DATA - PATIENTS GROUPED BY CANCER TYPE")
-    print("="*80)
+    print("=" * 80)
 
     total_cancers = len(patients_by_cancer)
     total_records = sum(len(patients) for patients in patients_by_cancer.values())
 
     print(f"\nTotal Cancer Types: {total_cancers}")
     print(f"Total Records: {total_records}")
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
 
     for cancer, patients in patients_by_cancer.items():
         print(f"\nCANCER: {cancer}")
-        print("-"*80)
+        print("-" * 80)
         print(f"  Number of records: {len(patients)}")
 
         # Get unique patients
-        unique_patients = list({p['PERSON_ID'] for p in patients})
+        unique_patients = list({p["PERSON_ID"] for p in patients})
         print(f"  Unique patients: {len(unique_patients)}")
 
         age_groups = group_patients_by_age(patients)
@@ -199,7 +210,7 @@ def display_results(patients_by_cancer: dict[str, list[dict]]) -> None:
         if len(patients) > 10:
             print(f"    ... and {len(patients) - 10} more records")
 
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
 
 
 def main():
@@ -228,13 +239,15 @@ def main():
     # Export AGE_AT_DX groups across all cancers
     age_groups = aggregate_age_groups(patients_by_cancer)
     base_dir = Path(__file__).resolve().parents[4] / "output" / "extraction" / "data"
-    export_age_groups_to_csv(age_groups, base_dir / "omop.age_at_dx.csv")
-    print(f"\nCSV written to: {base_dir / 'omop.age_at_dx.csv'}")
+    age_file = base_dir / f"{LOOKUP_SUMMARY_TABLES['age_at_dx'][0]}.csv"
+    export_age_groups_to_csv(age_groups, age_file)
+    print(f"\nCSV written to: {age_file}")
 
     # Export CANCER groups across all cancers
     cancer_groups = aggregate_cancer_groups(patients_by_cancer)
-    export_cancer_groups_to_csv(cancer_groups, base_dir / "omop_cancers.csv")
-    print(f"CSV written to: {base_dir / 'omop_cancers.csv'}")
+    cancer_file = base_dir / f"{LOOKUP_SUMMARY_TABLES['cancer'][0]}.csv"
+    export_cancer_groups_to_csv(cancer_groups, cancer_file)
+    print(f"CSV written to: {cancer_file}")
 
 
 if __name__ == "__main__":

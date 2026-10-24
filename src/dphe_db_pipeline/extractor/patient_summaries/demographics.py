@@ -1,5 +1,5 @@
 """
-OMOP demographic lookup -- small tables, scan once.
+DeepPhe-derived demographic lookup summaries -- small bitmap tables, scan once.
 """
 
 from __future__ import annotations
@@ -8,6 +8,8 @@ import logging
 from typing import Any
 
 from pyroaring import BitMap
+
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLES
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +22,12 @@ def _deserialize_bitmap(blob: bytes | bytearray | memoryview) -> BitMap:
     return BitMap.deserialize(blob)
 
 
-def _build_omop_lookup(
-    conn: Any, table: str, value_col: str,
+def _build_lookup_summary(
+    conn: Any,
+    table: str,
+    value_col: str,
 ) -> dict[int, str]:
-    """Return {sequential_id: value} for an omop_* table."""
+    """Return {sequential_id: value} for a lookup summary bitmap table."""
     lookup: dict[int, str] = {}
     cur = conn.execute(f"SELECT {value_col}, patient_bitmap FROM {table}")
     for value, blob in cur:
@@ -36,21 +40,26 @@ def _build_omop_lookup(
 
 def load_demographics(conn: Any) -> dict[int, dict[str, str | None]]:
     """Build demographics dict keyed by sequential_id."""
-    logger.info("Loading OMOP demographic tables...")
-    age_map = _build_omop_lookup(conn, "omop_age_at_dx", "age_at_dx")
-    logger.info("  omop_age_at_dx: %d entries", len(age_map))
+    logger.info("Loading lookup summary demographic tables...")
+    age_table, age_column = LOOKUP_SUMMARY_TABLES["age_at_dx"]
+    age_map = _build_lookup_summary(conn, age_table, age_column)
+    logger.info("  %s: %d entries", age_table, len(age_map))
 
-    gender_map = _build_omop_lookup(conn, "omop_gender", "gender")
-    logger.info("  omop_gender: %d entries", len(gender_map))
+    gender_table, gender_column = LOOKUP_SUMMARY_TABLES["gender"]
+    gender_map = _build_lookup_summary(conn, gender_table, gender_column)
+    logger.info("  %s: %d entries", gender_table, len(gender_map))
 
-    race_map = _build_omop_lookup(conn, "omop_race", "race")
-    logger.info("  omop_race: %d entries", len(race_map))
+    race_table, race_column = LOOKUP_SUMMARY_TABLES["race"]
+    race_map = _build_lookup_summary(conn, race_table, race_column)
+    logger.info("  %s: %d entries", race_table, len(race_map))
 
-    ethnicity_map = _build_omop_lookup(conn, "omop_ethnicity", "ethnicity")
-    logger.info("  omop_ethnicity: %d entries", len(ethnicity_map))
+    ethnicity_table, ethnicity_column = LOOKUP_SUMMARY_TABLES["ethnicity"]
+    ethnicity_map = _build_lookup_summary(conn, ethnicity_table, ethnicity_column)
+    logger.info("  %s: %d entries", ethnicity_table, len(ethnicity_map))
 
-    cancer_map = _build_omop_lookup(conn, "omop_cancers", "cancer")
-    logger.info("  omop_cancers: %d entries", len(cancer_map))
+    cancer_table, cancer_column = LOOKUP_SUMMARY_TABLES["cancer"]
+    cancer_map = _build_lookup_summary(conn, cancer_table, cancer_column)
+    logger.info("  %s: %d entries", cancer_table, len(cancer_map))
 
     all_sids: set[int] = set()
     for m in (age_map, gender_map, race_map, ethnicity_map, cancer_map):

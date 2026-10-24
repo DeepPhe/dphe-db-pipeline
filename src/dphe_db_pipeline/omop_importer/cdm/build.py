@@ -1,4 +1,4 @@
-"""Build the canonical OMOP CDM 5.4 instance in the ``omop`` schema.
+"""Build the canonical OMOP CDM 5.5 instance in the ``omop`` schema.
 
 Runs the full OHDSI-canonical sequence against an existing database whose ``deepphe.files`` and
 ``lookup.calculated_*`` staging are already populated (loader + importer stages)::
@@ -46,8 +46,12 @@ def build_cdm(
     explicit value to override. Never touches ``deepphe``/``lookup`` (uses an omop-only reset).
     """
     resolved_url = get_database_url(database_url)
-    logger.info("Building OMOP CDM %s in schema '%s' at %s",
-                cdm_schema.CDM_VERSION, schema, mask_database_url(resolved_url))
+    logger.info(
+        "Building OMOP CDM %s in schema '%s' at %s",
+        cdm_schema.CDM_VERSION,
+        schema,
+        mask_database_url(resolved_url),
+    )
 
     conn = connect(resolved_url)
     try:
@@ -98,7 +102,9 @@ def main() -> None:
         format="%(asctime)s - [%(levelname)-8s] - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-    parser = argparse.ArgumentParser(description="Build the OMOP CDM 5.4 instance in the omop schema.")
+    parser = argparse.ArgumentParser(
+        description="Build the OMOP CDM 5.5 instance in the omop schema."
+    )
     parser.add_argument("--database-url", default=None, help="PostgreSQL URL (default: env/local).")
     parser.add_argument(
         "--vocab-dir",
@@ -107,11 +113,16 @@ def main() -> None:
     )
     constraints = parser.add_mutually_exclusive_group()
     constraints.add_argument(
-        "--constraints", dest="constraints", action="store_true", default=None,
+        "--constraints",
+        dest="constraints",
+        action="store_true",
+        default=None,
         help="Force applying foreign-key constraints (requires a complete vocabulary).",
     )
     constraints.add_argument(
-        "--no-constraints", dest="constraints", action="store_false",
+        "--no-constraints",
+        dest="constraints",
+        action="store_false",
         help="Skip foreign-key constraints (CDM-shaped, not referentially finalized).",
     )
     args = parser.parse_args()

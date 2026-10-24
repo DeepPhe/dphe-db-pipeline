@@ -7,8 +7,9 @@
 [![Checked with mypy](https://www.mypy-lang.org/static/mypy_badge.svg)](https://mypy-lang.org/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-DeepPhe pipeline for loading raw NLP output into PostgreSQL, building OMOP-derived
-tables, and extracting cancer concepts and patient summaries.
+DeepPhe pipeline for loading raw NLP output into PostgreSQL, building calculated lookup
+tables, extracting cancer concepts and patient summaries, and optionally materializing the
+official OHDSI OMOP CDM 5.5 schema.
 
 ## Getting started
 
@@ -29,14 +30,15 @@ common CLI parameters for pointing the pipeline at your own data.
 | Stage | Purpose | Default output |
 |---|---|---|
 | Stage 1 — Loader | Load raw DeepPhe JSON files, zip files, or zip directories into PostgreSQL. | `deepphe.files` |
-| Stage 2 — OMOP importer | Import demographics/diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `omop` and `lookup` schemas |
+| Stage 2 — Source importer | Import demographics/diagnosis data from JSON, CSV, or MySQL into calculated lookup tables. | `staging` and `lookup` schemas |
 | Stage 3 — Extractor | Build grouped concept CSVs and patient summaries from PostgreSQL. | `output/extraction/data/` and `deepphe` tables |
+| Stage 4 — OMOP CDM builder | Build the official OHDSI OMOP CDM 5.5 tables from the vendored PostgreSQL DDL. | `omop` schema |
 
 "Extractor" here means DeepPhe concept/phenotype extraction (the final analytics step),
-not ETL-style extract-from-source — so it runs last, after the data is loaded and the OMOP
-tables are built.
+not ETL-style extract-from-source — so it runs after the raw files and calculated lookup
+tables are loaded. Stage 4 then materializes the official OHDSI CDM in the `omop` schema.
 
-## OMOP source modes
+## Demographics/diagnosis source modes
 
 Stage 2 reads demographics/diagnosis data from one of three sources, selected with
 `--source-type`:

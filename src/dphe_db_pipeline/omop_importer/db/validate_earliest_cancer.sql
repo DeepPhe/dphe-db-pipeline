@@ -1,7 +1,7 @@
 SELECT DISTINCT(t1.CONDITION_CONCEPT_ID),
                 COALESCE(s.concept_name, 'unknown') AS concept_name,
                 CONDITION_START_DATETIME
-   FROM omop.DIAGNOSIS_MELANOMA_OUTPT_VW t1
+   FROM staging.DIAGNOSIS_MELANOMA_OUTPT_VW t1
 LEFT JOIN lookup.SNOMED_CODES s ON t1.CONDITION_CONCEPT_ID = s.concept_id
    JOIN
     lookup.icd_codes i ON left(i.CODE, 3) = left(SUBSTRING_INDEX(t1.CONDITION_SOURCE_VALUE, ':', -1), 3)

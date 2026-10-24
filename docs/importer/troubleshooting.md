@@ -32,7 +32,8 @@ psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_patient_data;"
 psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_dx_data;"
 ```
 
-CSV filenames become lowercase table names in the `omop` schema.
+CSV filenames are staged only long enough to produce `lookup.calculated_*` tables. The `omop`
+schema is reserved for the official OHDSI CDM tables.
 
 ## MySQL import connects but no useful tables appear
 
@@ -45,11 +46,11 @@ The MySQL connection is read-only and used only as a source. Make sure the selec
 Confirm `JSON_SOURCE_PATH` points to a file or directory containing patient JSON matching
 the schema in `src/dphe_db_pipeline/omop_importer/schemas/`.
 
-## Stage 3 lacks OMOP facets
+## Stage 3 lacks lookup summary facets
 
 Stage 3 reads from:
 
 - `lookup.calculated_patient_data`
 - `lookup.calculated_dx_data`
 
-If the `deepphe.omop_*` tables are missing or empty, verify those lookup tables first.
+If the `deepphe.lookup_*_by_group` tables are missing or empty, verify those lookup tables first.

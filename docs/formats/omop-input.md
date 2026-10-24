@@ -6,8 +6,8 @@ three source modes:
 | Source mode | Required input | Destination |
 |---|---|---|
 | JSON | `JSON_SOURCE_PATH` or pipeline demographics JSON | `lookup.calculated_patient_data`, `lookup.calculated_dx_data` |
-| CSV | Directory of source CSV tables | `omop` schema, then calculated `lookup` tables |
-| MySQL | Read-only MySQL connection details | `omop` schema, then calculated `lookup` tables |
+| CSV | Directory of source CSV tables | `staging` schema, then calculated `lookup` tables |
+| MySQL | Read-only MySQL connection details | `staging` schema, then calculated `lookup` tables |
 
 All modes write to the PostgreSQL database selected by `DATABASE_URL` or
 `--database-url`.
@@ -51,7 +51,7 @@ The importer reads the JSON and upserts directly into the `lookup` schema.
 
 ## CSV mode
 
-CSV mode copies source tables into the `omop` schema using lowercase PostgreSQL
+CSV mode copies source tables into the `staging` schema using lowercase PostgreSQL
 identifiers. The configured importer rules then build the calculated `lookup` tables.
 
 ```env
@@ -63,7 +63,7 @@ SOURCE_DIR=input/omop/csv
 ## MySQL mode
 
 MySQL remains a read-only source. The importer selects rows from MySQL and recreates the
-needed source tables in PostgreSQL before running the same transform steps used for CSV.
+needed source tables in PostgreSQL `staging` before running the same transform steps used for CSV.
 
 ```env
 SOURCE_TYPE=mysql

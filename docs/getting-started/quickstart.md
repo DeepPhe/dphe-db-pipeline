@@ -32,10 +32,10 @@ uv sync --extra mysql
 uv run dphe-pipeline
 ```
 
-With no arguments the pipeline runs all three stages against the bundled example data:
+With no arguments the pipeline runs Stages 1-3 against the bundled example data:
 
 - DeepPhe NLP output: `src/dphe_db_pipeline/resources/example/dphe_output`
-- OMOP demographics JSON: `src/dphe_db_pipeline/resources/example/omop_data/patient_demographics.json`
+- Demographics JSON: `src/dphe_db_pipeline/resources/example/omop_data/patient_demographics.json`
 - OMOP importer config: `src/dphe_db_pipeline/omop_importer/omop-config.js`
 
 The default database URL is `postgresql://dphe:dphe@localhost:55432/dphe`.
@@ -44,9 +44,10 @@ Override it with `DATABASE_URL` or `--database-url`.
 Outputs are written to PostgreSQL plus the `output/` directory:
 
 - Stage 1 DeepPhe file store: `deepphe.files`
-- Stage 2 OMOP source/calculated tables: `omop` and `lookup` schemas
+- Stage 2 source/calculated tables: `staging` and `lookup` schemas
 - Stage 3 extraction, including CSVs and `patient_summaries.jsonl`: `output/extraction/data/`
 - Stage 3 grouped bitmap and summary tables: `deepphe` schema
+- Stage 4 official OHDSI OMOP CDM tables: `omop` schema when `--build-cdm` or `--vocab-dir` is used
 
 A successful run ends with `PIPELINE COMPLETE`. The `output/` tree is gitignored and can
 be deleted and regenerated at any time.
@@ -82,11 +83,11 @@ must supply your own Stage 2 source with `--demographics` for JSON or `.env` for
 or pass `--skip-importer` if the OMOP/lookup PostgreSQL tables already exist.
 :::
 
-### Choose the Stage 2 OMOP source
+### Choose the Stage 2 source
 
 | Parameter | Use for |
 |---|---|
-| `--source-type {json,csv,mysql}` | Which source the OMOP importer reads from. |
+| `--source-type {json,csv,mysql}` | Which demographics/diagnosis source the importer reads from. |
 | `--demographics PATH` | Path to a demographics JSON file. Implies `--source-type json`. |
 | `--omop-config PATH` | OMOP importer config (`.js` or `.json`). Defaults to the bundled `omop-config.js`. |
 

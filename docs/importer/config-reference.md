@@ -37,7 +37,7 @@ Example:
 
 ```json
 {
-  "destination_schema": "omop",
+  "destination_schema": "staging",
   "destination_table": "DIAGNOSIS_BRCAOVCA_HOSP_VW",
   "destination_column": "CONDITION_START_DATE",
   "destination_column_type": "DATE"
@@ -113,7 +113,7 @@ Example ICD operation:
 {
   "operation": {
     "destination_schema": "lookup",
-    "source_schema": "omop",
+    "source_schema": "staging",
     "type": "ICD",
     "tables": "DIAGNOSIS_BRCAOVCA_HOSP_VW,DIAGNOSIS_BRCAOVCA_OUTPT_VW,...",
     "code_column": "CONDITION_SOURCE_VALUE",
@@ -137,7 +137,7 @@ Example:
   "destination_schema": "lookup",
   "destination_table": "CALCULATED_PATIENT_DATA",
   "destination_column": "PERSON_ID",
-  "source_schema": "omop",
+  "source_schema": "staging",
   "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
   "source_columns": "PERSON_ID,PERSON_ID",
   "join_on": "PERSON_ID",
@@ -167,7 +167,7 @@ Example:
 
 ```json
 {
-  "source_schema": "omop",
+  "source_schema": "staging",
   "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
   "destination_schema": "lookup",
   "destination_table": "CALCULATED_PATIENT_DATA",
@@ -180,7 +180,8 @@ Example:
 ## Important caveats
 
 1. `omop-config.js` primarily describes the `csv`/`mysql` path, not JSON mode.
-2. Schema names like `omop` and `lookup` are real PostgreSQL schemas.
+2. Schema names like `staging`, `lookup`, and `omop` are real PostgreSQL schemas.
+   `omop` is reserved for official OHDSI CDM tables; source CSV/MySQL tables belong in `staging`.
 3. Some fields are MySQL-shaped for historical reasons; the importer maps them to PostgreSQL types.
 4. If you are debugging pipeline behavior, trace `run.py` -> `source/config_processor.py` -> `db/omop/*` helpers.
 

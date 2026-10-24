@@ -2,97 +2,97 @@ export default {
   "before_update": {
     "change_column_types": [
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_BRCAOVCA_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_MELANOMA_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_HOSP_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_OUTPT_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_HOSP_VW",
         "destination_column": "CONDITION_CONCEPT_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_OUTPT_VW",
         "destination_column": "CONDITION_CONCEPT_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_HOSP_VW",
         "destination_column": "CONDITION_START_DATE",
         "destination_column_type": "DATE"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_BRCAOVCA_OUTPT_VW",
         "destination_column": "CONDITION_START_DATE",
         "destination_column_type": "DATE"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_HOSP_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "PERSON_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_HOSP_VW",
         "destination_column": "CONDITION_CONCEPT_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "CONDITION_CONCEPT_ID",
         "destination_column_type": "TINYTEXT"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_HOSP_VW",
         "destination_column": "CONDITION_START_DATE",
         "destination_column_type": "DATE"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "CONDITION_START_DATE",
         "destination_column_type": "DATE"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEATH_BRCAOVCA_VW",
         "destination_column": "DEATH_DATE",
         "destination_column_type": "DATE"
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEATH_MELANOMA_VW",
         "destination_column": "DEATH_DATE",
         "destination_column_type": "DATE"
@@ -100,79 +100,79 @@ export default {
     ],
     "add_indexes": [
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_BRCAOVCA_VW",
         "destination_column": "PERSON_ID",
         "key_length": 10
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_MELANOMA_VW",
         "destination_column": "PERSON_ID",
         "key_length": 10
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_MELANOMA_VW",
         "destination_column": "YEAR_OF_BIRTH",
         "key_length": 4
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_MELANOMA_VW",
         "destination_column": "MONTH_OF_BIRTH",
         "key_length": 2
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_MELANOMA_VW",
         "destination_column": "DAY_OF_BIRTH",
         "key_length": 2
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_BRCAOVCA_VW",
         "destination_column": "YEAR_OF_BIRTH",
         "key_length": 4
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_BRCAOVCA_VW",
         "destination_column": "MONTH_OF_BIRTH",
         "key_length": 2
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEMOGRAPHIC_BRCAOVCA_VW",
         "destination_column": "DAY_OF_BIRTH",
         "key_length": 2
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEATH_BRCAOVCA_VW",
         "destination_column": "PERSON_ID",
         "key_length": 10
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_table": "DEATH_MELANOMA_VW",
         "destination_column": "PERSON_ID",
         "key_length": 10
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_tables": "DIAGNOSIS_BRCAOVCA_HOSP_VW,DIAGNOSIS_BRCAOVCA_OUTPT_VW,DIAGNOSIS_MELANOMA_HOSP_VW,DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "PERSON_ID",
         "key_length": 10
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_tables": "DIAGNOSIS_BRCAOVCA_HOSP_VW,DIAGNOSIS_BRCAOVCA_OUTPT_VW,DIAGNOSIS_MELANOMA_HOSP_VW,DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "CONDITION_SOURCE_VALUE",
         "key_length": 50
       },
       {
-        "destination_schema": "omop",
+        "destination_schema": "staging",
         "destination_tables": "DIAGNOSIS_BRCAOVCA_HOSP_VW,DIAGNOSIS_BRCAOVCA_OUTPT_VW,DIAGNOSIS_MELANOMA_HOSP_VW,DIAGNOSIS_MELANOMA_OUTPT_VW",
         "destination_column": "CONDITION_START_DATE"
       }
@@ -323,7 +323,7 @@ export default {
       {
         "operation": {
           "destination_schema": "lookup",
-          "source_schema": "omop",
+          "source_schema": "staging",
           "type": "ICD",
           "tables": "DIAGNOSIS_BRCAOVCA_HOSP_VW,DIAGNOSIS_BRCAOVCA_OUTPT_VW,DIAGNOSIS_MELANOMA_HOSP_VW,DIAGNOSIS_MELANOMA_OUTPT_VW",
           "code_column": "CONDITION_SOURCE_VALUE",
@@ -367,7 +367,7 @@ export default {
         "destination_column_nullable": "YES",
         "destination_column_index": "YES",
         "key_length": 10,
-        "source_schema": "omop",
+        "source_schema": "staging",
         "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
         "source_columns": "PERSON_ID,PERSON_ID",
         "join_on": "PERSON_ID",
@@ -380,7 +380,7 @@ export default {
         "destination_column_type": "DATE",
         "destination_column_default": "NULL",
         "destination_column_nullable": "YES",
-        "source_schema": "omop",
+        "source_schema": "staging",
         "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
         "source_columns": "YEAR_OF_BIRTH,MONTH_OF_BIRTH,DAY_OF_BIRTH",
         "join_on": "PERSON_ID",
@@ -389,7 +389,7 @@ export default {
     ],
     "translate_concepts": [
       {
-        "source_schema": "omop",
+        "source_schema": "staging",
         "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
         "destination_schema": "lookup",
         "destination_table": "CALCULATED_PATIENT_DATA",
@@ -402,7 +402,7 @@ export default {
         "concept": "GENDER"
       },
       {
-        "source_schema": "omop",
+        "source_schema": "staging",
         "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
         "destination_table": "CALCULATED_PATIENT_DATA",
         "destination_schema": "lookup",
@@ -415,7 +415,7 @@ export default {
         "concept": "RACE"
       },
       {
-        "source_schema": "omop",
+        "source_schema": "staging",
         "source_tables": "DEMOGRAPHIC_BRCAOVCA_VW,DEMOGRAPHIC_MELANOMA_VW",
         "destination_table": "CALCULATED_PATIENT_DATA",
         "destination_schema": "lookup",

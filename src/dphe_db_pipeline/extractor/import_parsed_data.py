@@ -13,6 +13,7 @@ Creates tables:
 - attributes_by_group
 - cancers_by_group
 - tumors_by_group
+- lookup_*_by_group bitmap summary tables derived from lookup.calculated_* sources
 """
 
 import csv
@@ -22,9 +23,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from dphe_db_pipeline.extractor.lookup_summary_tables import (
+    LOOKUP_SUMMARY_TABLE_NAMES,
+    LOOKUP_SUMMARY_TABLES,
+)
+
 BitMap: Any
 try:
     from pyroaring import BitMap
+
     BITMAP_AVAILABLE = True
 except ImportError:
     BITMAP_AVAILABLE = False
@@ -106,15 +113,15 @@ class DatabaseImporter:
         """
         if not BITMAP_AVAILABLE:
             # Fallback: return empty bytes if library not available
-            return b''
+            return b""
 
         try:
             # Parse patient IDs from CSV string
-            if not patient_ids_str or patient_ids_str.strip() == '':
+            if not patient_ids_str or patient_ids_str.strip() == "":
                 return BitMap().serialize()
 
             # Convert to sequential IDs
-            patient_ids = [pid.strip() for pid in patient_ids_str.split(',') if pid.strip()]
+            patient_ids = [pid.strip() for pid in patient_ids_str.split(",") if pid.strip()]
             sequential_ids = [self._get_or_create_sequential_id(pid) for pid in patient_ids]
 
             # Create and serialize bitmap
@@ -122,7 +129,7 @@ class DatabaseImporter:
             return bitmap.serialize()
         except Exception as e:
             logger.warning(f"Failed to create bitmap: {e}")
-            return b''
+            return b""
 
     def _create_patient_id_mapping_table(self) -> bool:
         """
@@ -154,11 +161,16 @@ class DatabaseImporter:
             """)
 
             # Insert all mappings
-            for patient_id, sequential_id in sorted(self.patient_id_map.items(), key=lambda x: x[1]):
-                cursor.execute("""
+            for patient_id, sequential_id in sorted(
+                self.patient_id_map.items(), key=lambda x: x[1]
+            ):
+                cursor.execute(
+                    """
                     INSERT INTO deepphe.patient_id_mapping (sequential_id, patient_id)
                     VALUES (%s, %s)
-                """, (sequential_id, patient_id))
+                """,
+                    (sequential_id, patient_id),
+                )
 
             self.conn.commit()
             logger.info(f"Created patient_id_mapping table with {len(self.patient_id_map)} entries")
@@ -170,7 +182,7 @@ class DatabaseImporter:
             self.conn.rollback()
             return False
             logger.warning(f"Failed to create bitmap: {e}")
-            return b''
+            return b""
 
     @staticmethod
     def _table_exists(conn, table_name: str, schema: str | None = None) -> bool:
@@ -187,7 +199,7 @@ class DatabaseImporter:
         text = str(value).strip()
         return text if text else default
 
-    def _create_omop_bitmap_table(
+    def _create_lookup_summary_table(
         self,
         table_name: str,
         value_column: str,
@@ -195,7 +207,7 @@ class DatabaseImporter:
         sort_numeric: bool = False,
     ) -> int:
         """
-        Create one omop_* bitmap table from grouped sequential IDs.
+        Create one lookup summary bitmap table from grouped sequential IDs.
 
         Returns:
             Number of rows inserted.
@@ -249,9 +261,9 @@ class DatabaseImporter:
 
         return inserted
 
-    def create_and_import_omop_tables(self) -> bool:
+    def create_and_import_lookup_summary_tables(self) -> bool:
         """
-        Build omop_* bitmap tables in deepphe using lookup.CALCULATED_* source tables.
+        Build lookup summary bitmap tables in deepphe using lookup.calculated_* source tables.
 
         Returns:
             True if successful or skipped due missing source tables; False on failure.
@@ -261,15 +273,17 @@ class DatabaseImporter:
             return False
 
         try:
-            if not self._table_exists(self.conn, "calculated_patient_data", "lookup") or not self._table_exists(self.conn, "calculated_dx_data", "lookup"):
+            if not self._table_exists(
+                self.conn, "calculated_patient_data", "lookup"
+            ) or not self._table_exists(self.conn, "calculated_dx_data", "lookup"):
                 logger.warning(
-                    "OMOP source tables missing in lookup; skipping omop_* bitmap table creation.",
+                    "Calculated lookup source tables missing; skipping lookup summary bitmap creation.",
                 )
                 return True
 
             if not self.patient_id_map:
                 logger.warning(
-                    "patient_id_map is empty; omop_* tables will be empty or skipped."
+                    "patient_id_map is empty; lookup summary tables will be empty or skipped."
                 )
 
             gender_groups: defaultdict[str, set[int]] = defaultdict(set)
@@ -301,43 +315,43 @@ class DatabaseImporter:
                 if cancer is not None and str(cancer).strip() != "":
                     cancer_groups[str(cancer).strip()].add(seq_id)
 
-            age_count = self._create_omop_bitmap_table(
-                "omop_age_at_dx",
+            age_count = self._create_lookup_summary_table(
+                LOOKUP_SUMMARY_TABLES["age_at_dx"][0],
                 "age_at_dx",
                 age_groups,
                 sort_numeric=True,
             )
-            gender_count = self._create_omop_bitmap_table(
-                "omop_gender",
+            gender_count = self._create_lookup_summary_table(
+                LOOKUP_SUMMARY_TABLES["gender"][0],
                 "gender",
                 gender_groups,
             )
-            race_count = self._create_omop_bitmap_table(
-                "omop_race",
+            race_count = self._create_lookup_summary_table(
+                LOOKUP_SUMMARY_TABLES["race"][0],
                 "race",
                 race_groups,
             )
-            ethnicity_count = self._create_omop_bitmap_table(
-                "omop_ethnicity",
+            ethnicity_count = self._create_lookup_summary_table(
+                LOOKUP_SUMMARY_TABLES["ethnicity"][0],
                 "ethnicity",
                 ethnicity_groups,
             )
-            cancer_count = self._create_omop_bitmap_table(
-                "omop_cancers",
+            cancer_count = self._create_lookup_summary_table(
+                LOOKUP_SUMMARY_TABLES["cancer"][0],
                 "cancer",
                 cancer_groups,
             )
 
             self.conn.commit()
-            logger.info("Created omop_* bitmap tables:")
-            logger.info("  omop_age_at_dx: %d row(s)", age_count)
-            logger.info("  omop_gender: %d row(s)", gender_count)
-            logger.info("  omop_race: %d row(s)", race_count)
-            logger.info("  omop_ethnicity: %d row(s)", ethnicity_count)
-            logger.info("  omop_cancers: %d row(s)", cancer_count)
+            logger.info("Created lookup summary bitmap tables:")
+            logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["age_at_dx"][0], age_count)
+            logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["gender"][0], gender_count)
+            logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["race"][0], race_count)
+            logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["ethnicity"][0], ethnicity_count)
+            logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["cancer"][0], cancer_count)
             return True
         except Exception as e:
-            logger.error(f"Failed to create omop_* bitmap tables: {e}")
+            logger.error(f"Failed to create lookup summary bitmap tables: {e}")
             self.conn.rollback()
             return False
 
@@ -355,16 +369,12 @@ class DatabaseImporter:
         try:
             cursor = self.conn.cursor()
             tables = [
-                'patient_id_mapping',
-                'concepts_by_group',
-                'attributes_by_group',
-                'cancers_by_group',
-                'tumors_by_group',
-                'omop_age_at_dx',
-                'omop_gender',
-                'omop_race',
-                'omop_ethnicity',
-                'omop_cancers',
+                "patient_id_mapping",
+                "concepts_by_group",
+                "attributes_by_group",
+                "cancers_by_group",
+                "tumors_by_group",
+                *LOOKUP_SUMMARY_TABLE_NAMES,
             ]
 
             logger.info("Dropping existing tables...")
@@ -393,7 +403,7 @@ class DatabaseImporter:
         """
         data = []
         try:
-            with open(csv_path, encoding='utf-8') as f:
+            with open(csv_path, encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
                     data.append(row)
@@ -450,20 +460,23 @@ class DatabaseImporter:
 
             # Insert data with bitmaps
             for row in data:
-                patient_ids_str = row.get('patient_ids', '')
+                patient_ids_str = row.get("patient_ids", "")
                 bitmap_bytes = self._create_patient_bitmap(patient_ids_str)
 
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO deepphe.concepts_by_group
                     (dpheGroup, classUri, negated, num_patients, patient_bitmap)
                     VALUES (%s, %s, %s, %s, %s)
-                """, (
-                    row.get('dpheGroup', ''),
-                    row.get('classUri', ''),
-                    row.get('negated', 'false').lower() == 'true',
-                    int(row.get('num_patients', 0)),
-                    bitmap_bytes
-                ))
+                """,
+                    (
+                        row.get("dpheGroup", ""),
+                        row.get("classUri", ""),
+                        row.get("negated", "false").lower() == "true",
+                        int(row.get("num_patients", 0)),
+                        bitmap_bytes,
+                    ),
+                )
 
             self.conn.commit()
             logger.info(f"Successfully imported {len(data)} records into concepts_by_group table")
@@ -523,22 +536,25 @@ class DatabaseImporter:
 
             # Insert data with bitmaps
             for row in data:
-                patient_ids_str = row.get('patient_ids', '')
+                patient_ids_str = row.get("patient_ids", "")
                 bitmap_bytes = self._create_patient_bitmap(patient_ids_str)
 
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO deepphe.attributes_by_group
                     (attribute_name, classUri, negated, uncertain, historic, num_patients, patient_bitmap)
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
-                """, (
-                    row.get('attribute_name', ''),
-                    row.get('classUri', ''),
-                    row.get('negated', 'false').lower() == 'true',
-                    row.get('uncertain', 'false').lower() == 'true',
-                    row.get('historic', 'false').lower() == 'true',
-                    int(row.get('num_patients', 0)),
-                    bitmap_bytes
-                ))
+                """,
+                    (
+                        row.get("attribute_name", ""),
+                        row.get("classUri", ""),
+                        row.get("negated", "false").lower() == "true",
+                        row.get("uncertain", "false").lower() == "true",
+                        row.get("historic", "false").lower() == "true",
+                        int(row.get("num_patients", 0)),
+                        bitmap_bytes,
+                    ),
+                )
 
             self.conn.commit()
             logger.info(f"Successfully imported {len(data)} records into attributes_by_group table")
@@ -594,21 +610,24 @@ class DatabaseImporter:
 
             # Insert data with bitmaps
             for row in data:
-                patient_ids_str = row.get('patient_ids', '')
+                patient_ids_str = row.get("patient_ids", "")
                 bitmap_bytes = self._create_patient_bitmap(patient_ids_str)
 
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO deepphe.cancers_by_group
                     (classUri, negated, uncertain, historic, num_patients, patient_bitmap)
                     VALUES (%s, %s, %s, %s, %s, %s)
-                """, (
-                    row.get('classUri', ''),
-                    row.get('negated', 'false').lower() == 'true',
-                    row.get('uncertain', 'false').lower() == 'true',
-                    row.get('historic', 'false').lower() == 'true',
-                    int(row.get('num_patients', 0)),
-                    bitmap_bytes
-                ))
+                """,
+                    (
+                        row.get("classUri", ""),
+                        row.get("negated", "false").lower() == "true",
+                        row.get("uncertain", "false").lower() == "true",
+                        row.get("historic", "false").lower() == "true",
+                        int(row.get("num_patients", 0)),
+                        bitmap_bytes,
+                    ),
+                )
 
             self.conn.commit()
             logger.info(f"Successfully imported {len(data)} records into cancers_by_group table")
@@ -664,21 +683,24 @@ class DatabaseImporter:
 
             # Insert data with bitmaps
             for row in data:
-                patient_ids_str = row.get('patient_ids', '')
+                patient_ids_str = row.get("patient_ids", "")
                 bitmap_bytes = self._create_patient_bitmap(patient_ids_str)
 
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO deepphe.tumors_by_group
                     (classUri, negated, uncertain, historic, num_patients, patient_bitmap)
                     VALUES (%s, %s, %s, %s, %s, %s)
-                """, (
-                    row.get('classUri', ''),
-                    row.get('negated', 'false').lower() == 'true',
-                    row.get('uncertain', 'false').lower() == 'true',
-                    row.get('historic', 'false').lower() == 'true',
-                    int(row.get('num_patients', 0)),
-                    bitmap_bytes
-                ))
+                """,
+                    (
+                        row.get("classUri", ""),
+                        row.get("negated", "false").lower() == "true",
+                        row.get("uncertain", "false").lower() == "true",
+                        row.get("historic", "false").lower() == "true",
+                        int(row.get("num_patients", 0)),
+                        bitmap_bytes,
+                    ),
+                )
 
             self.conn.commit()
             logger.info(f"Successfully imported {len(data)} records into tumors_by_group table")
@@ -699,23 +721,25 @@ class DatabaseImporter:
         Returns:
             True if all imports successful, False otherwise
         """
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info("IMPORTING PARSED DATA INTO DATABASE (WITH BITMAP OPTIMIZATION)")
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info(f"Data directory: {data_dir}")
-        logger.info(f"Bitmap support: {'Enabled' if BITMAP_AVAILABLE else 'Disabled (install pyroaring)'}\n")
+        logger.info(
+            f"Bitmap support: {'Enabled' if BITMAP_AVAILABLE else 'Disabled (install pyroaring)'}\n"
+        )
 
         if not BITMAP_AVAILABLE:
             logger.warning("pyroaring library not found. Install with: pip install pyroaring")
             logger.warning("Continuing with empty bitmaps...\n")
 
         csv_files = {
-            'concepts': data_dir / 'concepts_by_group.csv',
-            'attributes': data_dir / 'attributes_by_group.csv',
-            'cancers': data_dir / 'cancers_by_group.csv',
-            'tumors': data_dir / 'tumors_by_group.csv'
+            "concepts": data_dir / "concepts_by_group.csv",
+            "attributes": data_dir / "attributes_by_group.csv",
+            "cancers": data_dir / "cancers_by_group.csv",
+            "tumors": data_dir / "tumors_by_group.csv",
         }
-        required_csv_names = {'concepts', 'cancers', 'tumors'}
+        required_csv_names = {"concepts", "cancers", "tumors"}
 
         # Warn about missing CSVs but do not abort -- an empty extraction is valid.
         missing_names = [name for name, path in csv_files.items() if not path.exists()]
@@ -749,24 +773,24 @@ class DatabaseImporter:
         # Import only the CSVs that exist
         results = {}
 
-        if 'concepts' in present_files:
+        if "concepts" in present_files:
             logger.info("Importing concepts_by_group.csv...")
-            results['concepts'] = self.create_and_import_concepts(csv_files['concepts'])
+            results["concepts"] = self.create_and_import_concepts(csv_files["concepts"])
             logger.info("")
 
-        if 'attributes' in present_files:
+        if "attributes" in present_files:
             logger.info("Importing attributes_by_group.csv...")
-            results['attributes'] = self.create_and_import_attributes(csv_files['attributes'])
+            results["attributes"] = self.create_and_import_attributes(csv_files["attributes"])
             logger.info("")
 
-        if 'cancers' in present_files:
+        if "cancers" in present_files:
             logger.info("Importing cancers_by_group.csv...")
-            results['cancers'] = self.create_and_import_cancers(csv_files['cancers'])
+            results["cancers"] = self.create_and_import_cancers(csv_files["cancers"])
             logger.info("")
 
-        if 'tumors' in present_files:
+        if "tumors" in present_files:
             logger.info("Importing tumors_by_group.csv...")
-            results['tumors'] = self.create_and_import_tumors(csv_files['tumors'])
+            results["tumors"] = self.create_and_import_tumors(csv_files["tumors"])
             logger.info("")
 
         # Create patient ID mapping table
@@ -774,17 +798,19 @@ class DatabaseImporter:
         mapping_success = self._create_patient_id_mapping_table()
         logger.info("")
 
-        logger.info("Creating omop_* bitmap tables...")
-        omop_success = self.create_and_import_omop_tables()
+        logger.info("Creating lookup summary bitmap tables...")
+        lookup_summary_success = self.create_and_import_lookup_summary_tables()
         logger.info("")
 
         # Summary
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info("IMPORT SUMMARY")
-        logger.info("="*80)
+        logger.info("=" * 80)
         skipped = len(missing_names)
         successful = sum(1 for v in results.values() if v)
-        logger.info(f"Successfully imported: {successful}/{len(present_files)} tables (skipped {skipped})")
+        logger.info(
+            f"Successfully imported: {successful}/{len(present_files)} tables (skipped {skipped})"
+        )
         for name, success in results.items():
             status = "ok" if success else "FAILED"
             logger.info(f"  [{status}] {name}_by_group")
@@ -792,19 +818,23 @@ class DatabaseImporter:
             logger.info(f"  [skip] {name}_by_group (no CSV)")
 
         mapping_status = "ok" if mapping_success else "FAILED"
-        logger.info(f"  [{mapping_status}] patient_id_mapping ({len(self.patient_id_map)} patients)")
-        omop_status = "ok" if omop_success else "FAILED"
-        logger.info(f"  [{omop_status}] omop_* bitmap tables")
-        logger.info("="*80)
+        logger.info(
+            f"  [{mapping_status}] patient_id_mapping ({len(self.patient_id_map)} patients)"
+        )
+        lookup_summary_status = "ok" if lookup_summary_success else "FAILED"
+        logger.info(f"  [{lookup_summary_status}] lookup summary bitmap tables")
+        logger.info("=" * 80)
 
-        return bool(results) and all(results.values()) and mapping_success and omop_success
+        return (
+            bool(results) and all(results.values()) and mapping_success and lookup_summary_success
+        )
 
 
 def run_import(
     database_url: str | None,
     data_dir: Path,
 ) -> bool:
-    """Import grouped CSVs and OMOP bitmap tables into PostgreSQL."""
+    """Import grouped CSVs and lookup summary bitmap tables into PostgreSQL."""
     from dphe_db_pipeline.postgres import get_database_url
 
     data_dir = data_dir.resolve()
@@ -837,9 +867,7 @@ def main() -> bool:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    parser = argparse.ArgumentParser(
-        description="Import parsed CSV data into PostgreSQL."
-    )
+    parser = argparse.ArgumentParser(description="Import parsed CSV data into PostgreSQL.")
     parser.add_argument(
         "--database-url",
         default=None,

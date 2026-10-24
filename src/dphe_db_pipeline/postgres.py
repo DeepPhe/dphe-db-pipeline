@@ -17,10 +17,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DATABASE_URL = "postgresql://dphe:dphe@localhost:55432/dphe"
 DEEPPHE_SCHEMA = "deepphe"
+STAGING_SCHEMA = "staging"
 OMOP_SCHEMA = "omop"
 LOOKUP_SCHEMA = "lookup"
-APP_SCHEMAS = (DEEPPHE_SCHEMA, OMOP_SCHEMA, LOOKUP_SCHEMA)
-SEARCH_PATH = (DEEPPHE_SCHEMA, LOOKUP_SCHEMA, OMOP_SCHEMA, "public")
+APP_SCHEMAS = (DEEPPHE_SCHEMA, STAGING_SCHEMA, LOOKUP_SCHEMA, OMOP_SCHEMA)
+SEARCH_PATH = (DEEPPHE_SCHEMA, LOOKUP_SCHEMA, STAGING_SCHEMA, OMOP_SCHEMA, "public")
 
 
 def get_database_url(explicit_url: str | None = None) -> str:
@@ -47,7 +48,9 @@ def mask_database_url(database_url: str) -> str:
             hostname = f"[{hostname}]"
         port = f":{parsed.port}" if parsed.port else ""
         auth = f"{username}:***@" if username else "***@"
-        return urlunsplit((parsed.scheme, auth + hostname + port, parsed.path, parsed.query, parsed.fragment))
+        return urlunsplit(
+            (parsed.scheme, auth + hostname + port, parsed.path, parsed.query, parsed.fragment)
+        )
 
     return re.sub(r"(?i)(password=)(\S+)", r"\1***", database_url)
 

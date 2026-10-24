@@ -8,8 +8,8 @@ expects, see [OMOP input format](../formats/omop-input.md).
 
 | Mode | Purpose | Required settings | Result |
 |---|---|---|---|
-| `csv` | Import source tables from flat files | `SOURCE_DIR`, `DATABASE_URL` | `omop` source tables + `lookup` tables |
-| `mysql` | Copy source tables from MySQL into PostgreSQL | `MYSQL_*`, `DATABASE_URL` | `omop` source tables + `lookup` tables |
+| `csv` | Import source tables from flat files | `SOURCE_DIR`, `DATABASE_URL` | `staging` source tables + `lookup` tables |
+| `mysql` | Copy source tables from MySQL into PostgreSQL | `MYSQL_*`, `DATABASE_URL` | `staging` source tables + `lookup` tables |
 | `json` | Import demographics directly to calculated tables | `JSON_SOURCE_PATH`, `DATABASE_URL` | `lookup` calculated tables only |
 
 ## `csv`
@@ -31,7 +31,7 @@ For one-off CLI runs, `--source-dir /path/to/csvs` can be used instead of settin
 
 ### What happens
 
-- All CSV files in `SOURCE_DIR` are loaded into the PostgreSQL `omop` schema
+- All CSV files in `SOURCE_DIR` are loaded into the PostgreSQL `staging` schema
 - The config-driven pipeline runs against those imported source tables
 - Calculated tables and lookup tables are rebuilt
 
@@ -66,7 +66,7 @@ MYSQL_DATABASE=omop
 - The importer connects to MySQL
 - It discovers source tables with `SHOW TABLES`
 - It reads each table using `SELECT`
-- It recreates those tables in the PostgreSQL `omop` schema
+- It recreates those tables in the PostgreSQL `staging` schema
 - The rest of the pipeline runs in PostgreSQL
 
 ### Notes

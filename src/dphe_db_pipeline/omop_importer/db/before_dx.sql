@@ -5,7 +5,7 @@ FROM (
     SELECT z.PERSON_ID, COUNT(*) as record_count
     FROM (
         SELECT epdx.FIRST_DX_DATE, b.PERSON_ID, b.CONDITION_START_DATE
-        FROM omop.DIAGNOSIS_BRCAOVCA_HOSP_VW b
+        FROM staging.DIAGNOSIS_BRCAOVCA_HOSP_VW b
         JOIN (
             SELECT PERSON_ID, MIN(d.DATE) as FIRST_DX_DATE
             FROM lookup.CALCULATED_DX_DATA d
@@ -26,7 +26,7 @@ FROM (
     SELECT z.PERSON_ID, COUNT(*) as record_count
     FROM (
         SELECT epdx.FIRST_DX_DATE, b.PERSON_ID, b.CONDITION_START_DATE
-        FROM omop.DIAGNOSIS_BRCAOVCA_HOSP_VW b
+        FROM staging.DIAGNOSIS_BRCAOVCA_HOSP_VW b
         JOIN (
             SELECT PERSON_ID, MIN(d.DATE) as FIRST_DX_DATE
             FROM lookup.CALCULATED_DX_DATA d

@@ -93,7 +93,7 @@ def _run_importer(
     demographics: Path | None,
 ) -> None:
     logger.info("=" * 60)
-    logger.info("STAGE 2 - OMOP importer: building OMOP/lookup schemas in PostgreSQL")
+    logger.info("STAGE 2 - Source importer: building staging/lookup schemas in PostgreSQL")
     logger.info("=" * 60)
 
     run_omop_import(
@@ -129,7 +129,7 @@ def _run_cdm_build(database_url: str, vocab_dir: Path | None) -> None:
     from dphe_db_pipeline.omop_importer.cdm.build import build_cdm
 
     logger.info("=" * 60)
-    logger.info("STAGE 4 - OMOP CDM 5.4 build")
+    logger.info("STAGE 4 - OMOP CDM 5.5 build")
     logger.info("=" * 60)
 
     build_cdm(database_url, vocab_dir=str(vocab_dir) if vocab_dir else None)
@@ -152,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--skip-importer",
         action="store_true",
-        help="Skip Stage 2 OMOP importer. Use when OMOP/lookup schemas already exist.",
+        help="Skip Stage 2 importer. Use when staging/lookup schemas already exist.",
     )
     parser.add_argument(
         "--skip-extractor",
@@ -167,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--only-importer",
         action="store_true",
-        help="Run through Stage 2 OMOP importer, then stop.",
+        help="Run through Stage 2 importer, then stop.",
     )
 
     input_group = parser.add_mutually_exclusive_group()
@@ -227,8 +227,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "Path to the Stage 2 OMOP demographics JSON file. Sets JSON_SOURCE_PATH. "
-            "Defaults to bundled example OMOP JSON when using the bundled example input."
+            "Path to the Stage 2 demographics JSON file. Sets JSON_SOURCE_PATH. "
+            "Defaults to bundled example demographics JSON when using the bundled example input."
         ),
     )
 
@@ -262,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--build-cdm",
         action="store_true",
         help=(
-            "Run Stage 4: build the canonical OMOP CDM 5.4 instance in the omop schema "
+            "Run Stage 4: build the canonical OMOP CDM 5.5 instance in the omop schema "
             "(structure + ETL). Foreign-key constraints require --vocab-dir."
         ),
     )

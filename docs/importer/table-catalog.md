@@ -4,16 +4,17 @@ Stage 2 writes to PostgreSQL. Tables are split by schema:
 
 | Schema | Role |
 |---|---|
-| `omop` | Raw source tables copied from CSV or MySQL. |
+| `staging` | Raw source tables copied from CSV or MySQL. |
 | `lookup` | Calculated lookup tables consumed by Stage 3. |
+| `omop` | Official OHDSI OMOP CDM 5.5 tables built by Stage 4. |
 
-JSON mode writes directly to `lookup` and may not create any `omop` source tables.
+JSON mode writes directly to `lookup` and may not create any `staging` source tables.
 
-## `omop` source tables
+## `staging` source tables
 
 CSV filenames and MySQL table names are normalized to lowercase PostgreSQL identifiers.
 Importer configuration controls which source tables and columns are used. Extra source
-tables can exist in `omop`; they are ignored unless referenced by configuration.
+tables can exist in `staging`; they are ignored unless referenced by configuration.
 
 ## `lookup` calculated tables
 
@@ -27,8 +28,9 @@ tables can exist in `omop`; they are ignored unless referenced by configuration.
 ## Verification queries
 
 ```bash
-psql "$DATABASE_URL" -c "\\dt omop.*"
+psql "$DATABASE_URL" -c "\\dt staging.*"
 psql "$DATABASE_URL" -c "\\dt lookup.*"
+psql "$DATABASE_URL" -c "\\dt omop.*"
 psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_patient_data;"
 psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM lookup.calculated_dx_data;"
 ```

@@ -1,7 +1,7 @@
 import csv
 import os
 
-from dphe_db_pipeline.postgres import OMOP_SCHEMA, placeholders, quote_ident, table_ref
+from dphe_db_pipeline.postgres import STAGING_SCHEMA, placeholders, quote_ident, table_ref
 
 from .delete_ops import drop_table
 from .query_utils import execute_many_query, execute_query
@@ -14,7 +14,7 @@ def _insert_csv_batch(
     headers,
     data,
     commit=False,
-    destination_schema: str | None = OMOP_SCHEMA,
+    destination_schema: str | None = STAGING_SCHEMA,
 ):
     """
     Insert a batch of CSV data into a table.
@@ -33,7 +33,7 @@ def process_a_csv_file(
     conn,
     csv_path,
     batch_size=50000,
-    destination_schema: str | None = OMOP_SCHEMA,
+    destination_schema: str | None = STAGING_SCHEMA,
 ):
     """
     Process a CSV file by creating a table based on its name and headers, then inserting the data.
@@ -42,7 +42,7 @@ def process_a_csv_file(
     print(f"Processing file: {csv_path} into table: {destination_table}")
 
     # Read header row
-    with open(csv_path, newline='', encoding='utf-8') as csvfile:
+    with open(csv_path, newline="", encoding="utf-8") as csvfile:
         reader = csv.reader(csvfile)
         headers = next(reader)
 
@@ -57,19 +57,20 @@ def process_a_csv_file(
     )
     execute_query(cursor=cursor, conn=conn, query=query, commit=True)
 
-    #get line count of csv
-    with open(csv_path, encoding='utf-8') as csvfile:
+    # get line count of csv
+    with open(csv_path, encoding="utf-8") as csvfile:
         line_count = sum(1 for _ in csvfile)
         print(f"Total lines in CSV: {line_count}")
 
-
     # Insert data in batches
-    with open(csv_path, newline='', encoding='utf-8') as csvfile:
+    with open(csv_path, newline="", encoding="utf-8") as csvfile:
         reader = csv.reader(csvfile)
         next(reader)  # Skip header
         data = []
         batch_number = 0
-        print(f"Inserting {line_count // batch_size} batches into {destination_table}, {batch_size} inserts at a time:")
+        print(
+            f"Inserting {line_count // batch_size} batches into {destination_table}, {batch_size} inserts at a time:"
+        )
         for row in reader:
             data.append(row)
             if len(data) >= batch_size:
@@ -103,6 +104,6 @@ def process_a_csv_file(
         conn.commit()
         print("\nData insertion completed.")
 
-        #appened to a process.log file that the table was written
-        with open('process.log', 'a') as log_file:
+        # appened to a process.log file that the table was written
+        with open("process.log", "a") as log_file:
             log_file.write(f"Processed file: {csv_path} into table: {destination_table}\n")

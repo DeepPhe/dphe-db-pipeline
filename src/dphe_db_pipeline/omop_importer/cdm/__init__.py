@@ -1,7 +1,7 @@
-"""OMOP CDM 5.4 support: vendored DDL, schema application, and vocabulary loading.
+"""OMOP CDM 5.5 support: vendored DDL, schema application, and vocabulary loading.
 
-The `omop` schema's base structure is the OHDSI Common Data Model 5.4, vendored verbatim
-under `ddl/5.4/postgresql/`. See `schema.py` for rendering/applying the DDL and `vocabulary.py`
+The `omop` schema's base structure is the OHDSI Common Data Model 5.5, vendored verbatim
+under `ddl/5.5/postgresql/`. See `schema.py` for rendering/applying the DDL and `vocabulary.py`
 for loading the Standardized Vocabularies (which must be present before foreign-key constraints
 are applied).
 """

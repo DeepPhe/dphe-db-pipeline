@@ -52,7 +52,7 @@ CSV files / MySQL / JSON
 ### `SOURCE_TYPE=csv`
 
 - Read all `*.csv` files from `SOURCE_DIR`
-- Import them into PostgreSQL `omop` source tables
+- Import them into PostgreSQL `staging` source tables
 - Run the full config-driven pipeline:
   - change column types
   - add pre-update indexes
@@ -107,7 +107,8 @@ Primary downstream tables used by exports and reports:
 
 1. JSON mode is not a full substitute for source-table ingestion.
 2. `omop-config.js` mostly describes the CSV/MySQL source-table pipeline.
-3. `omop` and `lookup` in config are legacy logical group names, not separate destination databases.
+3. `staging`, `lookup`, and `omop` in config are PostgreSQL schemas. `omop` is reserved for the
+   official OHDSI CDM tables.
 4. Table and column names are canonicalized to lowercase PostgreSQL identifiers.
 
 ## Code map

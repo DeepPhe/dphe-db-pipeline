@@ -11,7 +11,7 @@ from dotenv import dotenv_values, load_dotenv
 
 from dphe_db_pipeline.postgres import (
     LOOKUP_SCHEMA,
-    OMOP_SCHEMA,
+    STAGING_SCHEMA,
     connect,
     get_database_url,
     mask_database_url,
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Valid source types
 # ---------------------------------------------------------------------------
-VALID_SOURCE_TYPES = ('csv', 'mysql', 'json')
+VALID_SOURCE_TYPES = ("csv", "mysql", "json")
 
 
 def load_tasks_config(config_path: str | Path) -> dict:
@@ -60,7 +60,7 @@ def load_tasks_config(config_path: str | Path) -> dict:
                 f"Unsupported JS config format in {config_path}. Expected 'export default {{...}}' "
                 "or 'module.exports = {...}'."
             )
-        body = body[match.end():].strip()
+        body = body[match.end() :].strip()
         if body.endswith(";"):
             body = body[:-1].strip()
         return json.loads(body)
@@ -179,14 +179,16 @@ def load_config(
     Returns:
         dict: Configuration values.
     """
-    source_type = (source_type or os.getenv('SOURCE_TYPE') or 'csv').lower()
+    source_type = (source_type or os.getenv("SOURCE_TYPE") or "csv").lower()
     values: dict[str, str | None] = {
-        'SOURCE_TYPE': source_type,
-        'DATABASE_URL': get_database_url(database_url or os.getenv('DATABASE_URL')),
-        'SQLITE_DB_PATH': os.getenv('SQLITE_DB_PATH', ''),
-        'SOURCE_DIR': str(source_dir) if source_dir else os.getenv('SOURCE_DIR', ''),
-        'JSON_SOURCE_PATH': str(json_source_path) if json_source_path else os.getenv('JSON_SOURCE_PATH', ''),
-        **{key: os.getenv(key, '') for key in _MYSQL_FIELDS},
+        "SOURCE_TYPE": source_type,
+        "DATABASE_URL": get_database_url(database_url or os.getenv("DATABASE_URL")),
+        "SQLITE_DB_PATH": os.getenv("SQLITE_DB_PATH", ""),
+        "SOURCE_DIR": str(source_dir) if source_dir else os.getenv("SOURCE_DIR", ""),
+        "JSON_SOURCE_PATH": str(json_source_path)
+        if json_source_path
+        else os.getenv("JSON_SOURCE_PATH", ""),
+        **{key: os.getenv(key, "") for key in _MYSQL_FIELDS},
     }
 
     problems = _validate_config_values(values)
@@ -194,14 +196,14 @@ def load_config(
         raise ValueError(" ".join(problems) + " Please check your configuration.")
 
     config: dict = {
-        'SOURCE_TYPE': source_type,
-        'DATABASE_URL': values['DATABASE_URL'],
+        "SOURCE_TYPE": source_type,
+        "DATABASE_URL": values["DATABASE_URL"],
     }
-    if source_type in ('csv', 'json'):
-        config['SOURCE_DIR'] = values['SOURCE_DIR']
-    if source_type == 'json':
-        config['JSON_SOURCE_PATH'] = values['JSON_SOURCE_PATH']
-    if source_type == 'mysql':
+    if source_type in ("csv", "json"):
+        config["SOURCE_DIR"] = values["SOURCE_DIR"]
+    if source_type == "json":
+        config["JSON_SOURCE_PATH"] = values["JSON_SOURCE_PATH"]
+    if source_type == "mysql":
         for key in _MYSQL_FIELDS:
             config[key] = values[key]
 
@@ -257,8 +259,7 @@ def run_csv_import(csv_files, config, cursor=None, conn=None):
                     pass
         if failures:
             raise RuntimeError(
-                "CSV import failed for "
-                f"{len(failures)} file(s): " + "; ".join(failures)
+                f"CSV import failed for {len(failures)} file(s): " + "; ".join(failures)
             )
     finally:
         if owns_connection:
@@ -282,11 +283,11 @@ def run_mysql_source_import(config, pg_cursor, pg_conn):
 
     logger.info("Connecting to MySQL source (read-only)...")
     mysql_conn = mysql.connector.connect(
-        host=config['MYSQL_HOST'],
-        port=int(config['MYSQL_PORT']),
-        user=config['MYSQL_USER'],
-        password=config['MYSQL_PASSWORD'],
-        database=config['MYSQL_DATABASE'],
+        host=config["MYSQL_HOST"],
+        port=int(config["MYSQL_PORT"]),
+        user=config["MYSQL_USER"],
+        password=config["MYSQL_PASSWORD"],
+        database=config["MYSQL_DATABASE"],
     )
 
     try:
@@ -301,7 +302,7 @@ def run_mysql_source_import(config, pg_cursor, pg_conn):
             mysql_cursor.execute(f"SELECT * FROM `{table_name}` LIMIT 0;")
             columns = [desc[0] for desc in mysql_cursor.description]
 
-            dest_table = table_ref(table_name, OMOP_SCHEMA)
+            dest_table = table_ref(table_name, STAGING_SCHEMA)
             col_defs = ", ".join(f"{quote_ident(c)} TEXT" for c in columns)
             pg_cursor.execute(f"DROP TABLE IF EXISTS {dest_table};")
             pg_cursor.execute(f"CREATE TABLE IF NOT EXISTS {dest_table} ({col_defs});")
@@ -375,26 +376,33 @@ def _run_omop_import(
         json_source_path=json_source_path,
     )
 
-    source_type = config['SOURCE_TYPE']
+    source_type = config["SOURCE_TYPE"]
     logger.info("SOURCE_TYPE: %s", source_type)
-    logger.info("DATABASE_URL: %s", mask_database_url(config['DATABASE_URL']))
+    logger.info("DATABASE_URL: %s", mask_database_url(config["DATABASE_URL"]))
 
     # ---------------------------------------------------------------------------
     # Destination connection — always PostgreSQL
     # ---------------------------------------------------------------------------
-    pg_conn = _open_postgres(config['DATABASE_URL'])
-    omop_cursor = pg_conn.cursor()
+    pg_conn = _open_postgres(config["DATABASE_URL"])
+    staging_cursor = pg_conn.cursor()
     lookup_cursor = pg_conn.cursor()
 
-    cursors: dict[str | None, Any] = {'omop': omop_cursor, 'lookup': lookup_cursor}
-    conns: dict[str | None, Any] = {'omop': pg_conn, 'lookup': pg_conn, None: pg_conn}
+    cursors: dict[str | None, Any] = {
+        STAGING_SCHEMA: staging_cursor,
+        LOOKUP_SCHEMA: lookup_cursor,
+    }
+    conns: dict[str | None, Any] = {
+        STAGING_SCHEMA: pg_conn,
+        LOOKUP_SCHEMA: pg_conn,
+        None: pg_conn,
+    }
     cursors[None] = pg_conn.cursor()
 
     # ---------------------------------------------------------------------------
     # Source ingestion (what changes per mode; destination is always the same)
     # ---------------------------------------------------------------------------
-    if source_type == 'csv':
-        source_dir = str(config.get('SOURCE_DIR', ''))
+    if source_type == "csv":
+        source_dir = str(config.get("SOURCE_DIR", ""))
         if not os.path.isdir(source_dir):
             raise FileNotFoundError(
                 f"SOURCE_DIR '{source_dir}' does not exist or is not a directory."
@@ -402,39 +410,57 @@ def _run_omop_import(
         csv_files = [
             os.path.join(source_dir, f)
             for f in os.listdir(source_dir)
-            if f.lower().endswith('.csv')
+            if f.lower().endswith(".csv")
         ]
-        logger.info("Found %d CSV files -- importing into PostgreSQL...", len(csv_files))
-        run_csv_import(csv_files, config, cursor=omop_cursor, conn=pg_conn)
+        logger.info("Found %d CSV files -- importing into PostgreSQL staging...", len(csv_files))
+        run_csv_import(csv_files, config, cursor=staging_cursor, conn=pg_conn)
         logger.info("CSV import complete.")
 
-    elif source_type == 'mysql':
-        run_mysql_source_import(config, omop_cursor, pg_conn)
+    elif source_type == "mysql":
+        run_mysql_source_import(config, staging_cursor, pg_conn)
         logger.info("MySQL source import complete.")
 
-    elif source_type == 'json':
-        json_path = config.get('JSON_SOURCE_PATH', '')
+    elif source_type == "json":
+        json_path = config.get("JSON_SOURCE_PATH", "")
         logger.info("JSON ingestion mode enabled — source: %s", json_path)
 
     # ---------------------------------------------------------------------------
     # Pipeline steps — always run against PostgreSQL destination
     # ---------------------------------------------------------------------------
     logger.info("Dropping calculated tables for fresh rebuild...")
-    drop_table(cursors['lookup'], conns['lookup'], "calculated_dx_data", True, schema=LOOKUP_SCHEMA)
-    drop_table(cursors['lookup'], conns['lookup'], "calculated_pt_icd_codes", True, schema=LOOKUP_SCHEMA)
-    drop_table(cursors['lookup'], conns['lookup'], "calculated_patient_data", True, schema=LOOKUP_SCHEMA)
+    drop_table(
+        cursors[LOOKUP_SCHEMA],
+        conns[LOOKUP_SCHEMA],
+        "calculated_dx_data",
+        True,
+        schema=LOOKUP_SCHEMA,
+    )
+    drop_table(
+        cursors[LOOKUP_SCHEMA],
+        conns[LOOKUP_SCHEMA],
+        "calculated_pt_icd_codes",
+        True,
+        schema=LOOKUP_SCHEMA,
+    )
+    drop_table(
+        cursors[LOOKUP_SCHEMA],
+        conns[LOOKUP_SCHEMA],
+        "calculated_patient_data",
+        True,
+        schema=LOOKUP_SCHEMA,
+    )
 
-    if source_type != 'json':
+    if source_type != "json":
         # Source-table-dependent steps (skipped in JSON mode where source tables don't exist)
         change_column_types(cursors, conns, tasks_config)
-        add_indexes_before_update(cursors, tasks_config, conns)
+        add_indexes_before_update(cursors, conns, tasks_config)
         create_lookup_tables(cursors, conns, tasks_config["before_update"]["add_lookup_tables"])
         create_columns(cursors, conns, tasks_config)
-        add_indexes_after_update(cursors, tasks_config, conns)
+        add_indexes_after_update(cursors, conns, tasks_config)
         process_translation(cursors, conns, tasks_config)
     else:
         logger.info("Skipping source-table-dependent pipeline steps in JSON mode.")
-        run_json_import(config['JSON_SOURCE_PATH'], pg_conn, lookup_cursor)
+        run_json_import(config["JSON_SOURCE_PATH"], pg_conn, lookup_cursor)
 
     # ---------------------------------------------------------------------------
     # Cleanup

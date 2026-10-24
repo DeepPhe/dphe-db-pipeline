@@ -30,8 +30,9 @@ for downstream analysis and visualization.
 | Stage | Purpose | Default output |
 |---|---|---|
 | Stage 1 - Loader | Load raw DeepPhe JSON files, zip files, or zip directories into PostgreSQL. | `deepphe.files` |
-| Stage 2 - OMOP importer | Import demographics and diagnosis data from JSON, CSV, or MySQL into OMOP-derived tables. | `omop` and `lookup` schemas |
-| Stage 3 - Extractor | Build grouped concept CSVs and patient summaries from the Stage 1 and Stage 2 databases. | `output/extraction/data/` |
+| Stage 2 - Source importer | Import demographics and diagnosis data from JSON, CSV, or MySQL into calculated lookup tables. | `staging` and `lookup` schemas |
+| Stage 3 - Extractor | Build grouped concept CSVs and patient summaries from the Stage 1 and Stage 2 database tables. | `output/extraction/data/` and `deepphe` tables |
+| Stage 4 - OMOP CDM builder | Build the official OHDSI OMOP CDM 5.5 tables from vendored PostgreSQL DDL. | `omop` schema |
 
 ## Data safety
 

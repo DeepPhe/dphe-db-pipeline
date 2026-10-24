@@ -4,9 +4,9 @@ Extract patient demographics (gender, race, ethnicity) from CALCULATED_PATIENT_D
 and emit bitmap CSV summaries under output/extraction/data/.
 
 Outputs:
-- output/extraction/data/omop_gender.csv
-- output/extraction/data/omop_race.csv
-- output/extraction/data/omop_ethnicity.csv
+- output/extraction/data/lookup_gender_by_group.csv
+- output/extraction/data/lookup_race_by_group.csv
+- output/extraction/data/lookup_ethnicity_by_group.csv
 """
 
 import csv
@@ -14,6 +14,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLES
 from dphe_db_pipeline.postgres import connect, get_database_url, mask_database_url
 
 
@@ -53,6 +54,7 @@ def group_patients_by_field(
 
 def sort_group_items(groups: dict[str, set[str]]) -> list[tuple[str, set[str]]]:
     """Sort groups numerically when possible, otherwise lexicographically."""
+
     def sort_key(item: tuple[str, set[str]]):
         key, _ = item
         try:
@@ -72,11 +74,13 @@ def export_groups_to_csv(groups: dict[str, set[str]], output_file: Path, field_l
         writer.writeheader()
 
         for value, patient_ids in sort_group_items(groups):
-            writer.writerow({
-                field_label: value,
-                "num_patients": len(patient_ids),
-                "patient_ids": ", ".join(sorted(patient_ids)),
-            })
+            writer.writerow(
+                {
+                    field_label: value,
+                    "num_patients": len(patient_ids),
+                    "patient_ids": ", ".join(sorted(patient_ids)),
+                }
+            )
 
 
 def display_summary(groups: dict[str, set[str]], title: str) -> None:
@@ -118,14 +122,18 @@ def main() -> None:
     display_summary(race_groups, "RACE groups")
     display_summary(ethnicity_groups, "ETHNICITY groups")
 
-    export_groups_to_csv(gender_groups, base_dir / "omop_gender.csv", "gender")
-    export_groups_to_csv(race_groups, base_dir / "omop_race.csv", "race")
-    export_groups_to_csv(ethnicity_groups, base_dir / "omop_ethnicity.csv", "ethnicity")
+    gender_file = base_dir / f"{LOOKUP_SUMMARY_TABLES['gender'][0]}.csv"
+    race_file = base_dir / f"{LOOKUP_SUMMARY_TABLES['race'][0]}.csv"
+    ethnicity_file = base_dir / f"{LOOKUP_SUMMARY_TABLES['ethnicity'][0]}.csv"
+
+    export_groups_to_csv(gender_groups, gender_file, "gender")
+    export_groups_to_csv(race_groups, race_file, "race")
+    export_groups_to_csv(ethnicity_groups, ethnicity_file, "ethnicity")
 
     print("\nCSV outputs:")
-    print(f"  {base_dir / 'omop_gender.csv'}")
-    print(f"  {base_dir / 'omop_race.csv'}")
-    print(f"  {base_dir / 'omop_ethnicity.csv'}")
+    print(f"  {gender_file}")
+    print(f"  {race_file}")
+    print(f"  {ethnicity_file}")
 
 
 if __name__ == "__main__":

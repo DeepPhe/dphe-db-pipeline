@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
 from dphe_db_pipeline.postgres import connect
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -96,15 +97,17 @@ def test_full_pipeline(tmp_path, pg_database_url: str):
 
     # ------------------------------------------------------------------
     # Stage 3: run the extractor pipeline
-    # OMOP lookup tables and NLP blobs live in separate schemas in one database.
+    # Lookup summary bitmap tables and NLP blobs live in separate schemas in one database.
     # ------------------------------------------------------------------
     result = subprocess.run(
         [
             sys.executable,
             "-m",
             "dphe_db_pipeline.extractor.regenerate_data_pipeline",
-            "--database-url", pg_database_url,
-            "--data-dir", str(data_dir),
+            "--database-url",
+            pg_database_url,
+            "--data-dir",
+            str(data_dir),
         ],
         cwd=str(_REPO_ROOT),
         capture_output=True,
@@ -126,17 +129,17 @@ def test_full_pipeline(tmp_path, pg_database_url: str):
             "SELECT table_name FROM information_schema.tables WHERE table_schema = 'deepphe'"
         )
     }
-    omop_counts = {
+    lookup_summary_counts = {
         name: conn.execute(f"SELECT COUNT(*) FROM deepphe.{name}").fetchone()[0]
-        for name in ("omop_age_at_dx", "omop_gender", "omop_race", "omop_ethnicity", "omop_cancers")
+        for name in LOOKUP_SUMMARY_TABLE_NAMES
         if name in tables
     }
     conn.close()
     for table in ("concepts_by_group", "cancers_by_group", "tumors_by_group", "patient_summaries"):
         assert table in tables, f"Stage 3: expected table {table!r} missing from deepphe"
-    for table in ("omop_age_at_dx", "omop_gender", "omop_race", "omop_ethnicity", "omop_cancers"):
+    for table in LOOKUP_SUMMARY_TABLE_NAMES:
         assert table in tables, f"Stage 3: expected table {table!r} missing from deepphe"
-        assert omop_counts[table] > 0, f"Stage 3: expected table {table!r} to have rows"
+        assert lookup_summary_counts[table] > 0, f"Stage 3: expected table {table!r} to have rows"
 
     # Patient summaries JSONL must exist and be non-empty
     summaries_path = data_dir / "patient_summaries.jsonl"
@@ -203,8 +206,10 @@ def test_run_importer_threads_source_dir():
 def test_pipeline_csv_without_source_dir_errors_before_running(tmp_path):
     from dphe_db_pipeline import pipeline
 
-    with patch.dict("os.environ", {}, clear=True), \
-        patch("sys.argv", ["dphe-pipeline", "--input-dir", str(tmp_path)]):
+    with (
+        patch.dict("os.environ", {}, clear=True),
+        patch("sys.argv", ["dphe-pipeline", "--input-dir", str(tmp_path)]),
+    ):
         with pytest.raises(SystemExit) as exc_info:
             pipeline.main()
 

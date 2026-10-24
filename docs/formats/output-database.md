@@ -13,8 +13,9 @@ Override it with `DATABASE_URL` or the CLI `--database-url` option.
 | Schema | Purpose |
 |---|---|
 | `deepphe` | Raw DeepPhe files, extracted grouped tables, patient summaries, and generated bitmap indexes. |
-| `omop` | Source OMOP-style CSV/MySQL tables copied into PostgreSQL. JSON-only runs may not populate this schema. |
+| `staging` | Source CSV/MySQL tables copied into PostgreSQL before lookup calculation. |
 | `lookup` | Calculated patient and diagnosis lookup tables used by extraction. |
+| `omop` | Official OHDSI OMOP CDM 5.5 tables built from the vendored PostgreSQL DDL. |
 
 ## Main tables
 
@@ -58,14 +59,29 @@ Stage 3 writes bitmap-backed tables in the `deepphe` schema:
 | `deepphe.attributes_by_group` | `attribute_name`, `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.cancers_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.tumors_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
-| `deepphe.omop_gender` | `gender` |
-| `deepphe.omop_race` | `race` |
-| `deepphe.omop_ethnicity` | `ethnicity` |
-| `deepphe.omop_age_at_dx` | `age_at_dx` |
-| `deepphe.omop_cancers` | `cancer` |
+| `deepphe.lookup_gender_by_group` | `gender` |
+| `deepphe.lookup_race_by_group` | `race` |
+| `deepphe.lookup_ethnicity_by_group` | `ethnicity` |
+| `deepphe.lookup_age_at_dx_by_group` | `age_at_dx` |
+| `deepphe.lookup_cancers_by_group` | `cancer` |
 
 Each grouped table stores `num_patients` plus a `patient_bitmap bytea` value.
 `deepphe.patient_id_mapping` maps bitmap sequential IDs back to original patient IDs.
+
+These `deepphe.lookup_*_by_group` tables are DeepPhe-derived bitmap summaries for fast filtering.
+They are not OMOP CDM tables.
+
+### `omop` CDM tables
+
+Stage 4 rebuilds the `omop` schema from the official OHDSI CommonDataModel PostgreSQL DDL:
+
+- `inst/ddl/5.5/postgresql/OMOPCDM_postgresql_5.5_ddl.sql`
+- `inst/ddl/5.5/postgresql/OMOPCDM_postgresql_5.5_primary_keys.sql`
+- `inst/ddl/5.5/postgresql/OMOPCDM_postgresql_5.5_constraints.sql`
+- `inst/ddl/5.5/postgresql/OMOPCDM_postgresql_5.5_indices.sql`
+
+The vendored files keep OHDSI's `@cdmDatabaseSchema` placeholder and are rendered into the
+configured `omop` schema at build time.
 
 ### `deepphe.patient_summaries`
 

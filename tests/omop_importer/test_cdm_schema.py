@@ -1,4 +1,4 @@
-"""Tests for the vendored OMOP CDM 5.4 DDL and its application into the omop schema."""
+"""Tests for the vendored OMOP CDM 5.5 DDL and its application into the omop schema."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pytest
 from dphe_db_pipeline import postgres as pg
 from dphe_db_pipeline.omop_importer import cdm
 
-EXPECTED_TABLE_COUNT = 39
+EXPECTED_TABLE_COUNT = 42
 
 
 def test_render_ddl_substitutes_placeholder() -> None:
@@ -24,16 +24,26 @@ def test_render_ddl_rejects_empty_schema() -> None:
 def test_render_ddl_quotes_schema_safely() -> None:
     # An injection-style schema name is neutralized by identifier quoting (the embedded
     # double-quote is doubled/escaped), not passed through raw.
-    rendered = cdm.render_ddl('CREATE TABLE @cdmDatabaseSchema.person (x int);', 'evil";drop')
+    rendered = cdm.render_ddl("CREATE TABLE @cdmDatabaseSchema.person (x int);", 'evil";drop')
     assert "@cdmDatabaseSchema" not in rendered
     assert '"evil"";drop".person' in rendered
 
 
-def test_cdm_table_names_are_the_39_cdm_tables() -> None:
+def test_cdm_table_names_are_the_42_cdm_tables() -> None:
     names = cdm.cdm_table_names()
     assert len(names) == EXPECTED_TABLE_COUNT
-    # A representative spread across clinical, derived, and vocabulary groups.
-    for expected in ("person", "note", "note_nlp", "condition_occurrence", "concept", "cdm_source"):
+    # A representative spread across clinical, derived, vocabulary, and CDM 5.5-added groups.
+    for expected in (
+        "person",
+        "note",
+        "note_nlp",
+        "condition_occurrence",
+        "concept",
+        "cdm_source",
+        "pack_content",
+        "concept_metadata",
+        "concept_relationship_metadata",
+    ):
         assert expected in names
 
 
@@ -84,6 +94,8 @@ def test_reset_omop_preserves_other_schemas(pg_database_url: str) -> None:
         deepphe_present = conn.execute(
             "SELECT 1 FROM information_schema.tables WHERE table_schema='deepphe' AND table_name='files'"
         ).fetchone()
-        assert deepphe_present is not None, "reset_omop must not drop deepphe.files (the ETL source)"
+        assert deepphe_present is not None, (
+            "reset_omop must not drop deepphe.files (the ETL source)"
+        )
     finally:
         conn.close()

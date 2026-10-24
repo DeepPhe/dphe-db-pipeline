@@ -8,11 +8,11 @@ Reads:
   - attributes_by_group    (bitmap-indexed attribute rows)
   - cancers_by_group       (bitmap-indexed cancer rows)
   - tumors_by_group        (bitmap-indexed tumor rows)
-  - omop_age_at_dx         (optional -- demographic lookup)
-  - omop_gender            (optional)
-  - omop_race              (optional)
-  - omop_ethnicity         (optional)
-  - omop_cancers           (optional)
+  - lookup_age_at_dx_by_group    (optional -- demographic lookup)
+  - lookup_gender_by_group       (optional)
+  - lookup_race_by_group         (optional)
+  - lookup_ethnicity_by_group    (optional)
+  - lookup_cancers_by_group      (optional)
 
 Writes:
     output/extraction/data/patient_summaries.jsonl
@@ -28,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
 from dphe_db_pipeline.extractor.patient_summaries.bitmap_index import (
     preload_attributes,
     preload_cancers,
@@ -50,6 +51,7 @@ logger = logging.getLogger(__name__)
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _load_patient_id_mapping(conn: Any) -> dict[int, str]:
     """Return {sequential_id: patient_id} from patient_id_mapping."""
     mapping: dict[int, str] = {}
@@ -67,7 +69,7 @@ def _try_load_demographics(
     conn: Any,
 ) -> dict[int, dict[str, str | None]]:
     """Load demographics, returning empty dict if tables are absent."""
-    required = ["omop_age_at_dx", "omop_gender", "omop_race", "omop_ethnicity", "omop_cancers"]
+    required = list(LOOKUP_SUMMARY_TABLE_NAMES)
     missing = [t for t in required if not _table_exists(conn, t)]
     if missing:
         logger.warning(
@@ -101,6 +103,7 @@ def _try_preload(
 # ---------------------------------------------------------------------------
 # Core generation
 # ---------------------------------------------------------------------------
+
 
 def build_summary(
     sequential_id: int,
@@ -145,8 +148,7 @@ def generate_patient_summaries(
     try:
         if not _table_exists(conn, "patient_id_mapping"):
             logger.error(
-                "patient_id_mapping table not found in deepphe. "
-                "Run import_parsed_data.py first.",
+                "patient_id_mapping table not found in deepphe. Run import_parsed_data.py first.",
             )
             return 0
 
@@ -194,6 +196,7 @@ def generate_patient_summaries(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
 
 def main() -> int:
     from dphe_db_pipeline.paths import DEFAULT_EXTRACTION_DATA_DIR
