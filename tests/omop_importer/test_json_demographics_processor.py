@@ -113,7 +113,7 @@ def test_top_level_patient_array_is_accepted(json_db, tmp_path: Path) -> None:
     assert cur.fetchall() == [("p1", "B", 50)]
 
 
-def test_invalid_and_unknown_values_become_null_and_missing_ids_are_skipped(
+def test_invalid_values_become_null_unknown_labels_pass_through_and_missing_ids_are_skipped(
     json_db, tmp_path: Path
 ) -> None:
     conn, cur = json_db
@@ -153,7 +153,7 @@ def test_invalid_and_unknown_values_become_null_and_missing_ids_are_skipped(
     cur.execute(
         "SELECT person_id, cancer, age_at_dx FROM lookup.calculated_dx_data ORDER BY person_id"
     )
-    assert cur.fetchall() == [("p1", None, None), ("p2", "M", None)]
+    assert cur.fetchall() == [("p1", "UnknownCancer", None), ("p2", "M", None)]
 
 
 def test_missing_json_source_path_raises(json_db, tmp_path: Path) -> None:
@@ -170,3 +170,104 @@ def test_invalid_patients_shape_raises(json_db, tmp_path: Path) -> None:
 
     with pytest.raises(ValueError):
         run_json_import(str(json_path), conn, cur)
+
+
+def test_multiple_diagnoses_become_one_row_each(json_db, tmp_path: Path) -> None:
+    conn, cur = json_db
+    payload = {
+        "patients": [
+            {
+                "PatientID": "p1",
+                "Diagnoses": [
+                    {"CancerType": "Lung", "AgeAtDiagnosis": 61, "DiagnosisDate": "2015-03-02"},
+                    {"CancerType": "Prostate", "AgeAtDiagnosis": None, "DiagnosisDate": None},
+                    {"CancerType": "Lung", "AgeAtDiagnosis": 61, "DiagnosisDate": "2015-03-02"},
+                ],
+            },
+            {"PatientID": "p2", "Diagnoses": []},
+        ]
+    }
+
+    run_import(payload, conn, cur, tmp_path)
+
+    cur.execute(
+        "SELECT person_id, cancer, age_at_dx, date::text, code, vocab "
+        "FROM lookup.calculated_dx_data ORDER BY person_id, cancer"
+    )
+    assert cur.fetchall() == [
+        ("p1", "Lung", 61, "2015-03-02", None, None),
+        ("p1", "Prostate", None, None, None, None),
+    ]
+    cur.execute("SELECT person_id FROM lookup.calculated_patient_data ORDER BY person_id")
+    assert cur.fetchall() == [("p1",), ("p2",)]
+
+
+def test_legacy_single_diagnosis_still_supported(json_db, tmp_path: Path) -> None:
+    conn, cur = json_db
+    payload = {"patients": [{"PatientID": "p1", "CancerType": "Ovarian_Cancer", "AgeAtDiagnosis": 44}]}
+
+    run_import(payload, conn, cur, tmp_path)
+
+    cur.execute("SELECT person_id, cancer, age_at_dx FROM lookup.calculated_dx_data")
+    assert cur.fetchall() == [("p1", "O", 44)]
+
+
+def test_unknown_cancer_label_is_kept_as_cleaned_text(json_db, tmp_path: Path) -> None:
+    conn, cur = json_db
+    payload = {
+        "patients": [
+            {"PatientID": "p1", "Diagnoses": [{"CancerType": "  Glioblastoma "}]},
+            {"PatientID": "p2", "Diagnoses": [{"CancerType": "unknown"}]},
+        ]
+    }
+
+    run_import(payload, conn, cur, tmp_path)
+
+    cur.execute("SELECT person_id, cancer FROM lookup.calculated_dx_data ORDER BY person_id")
+    assert cur.fetchall() == [("p1", "Glioblastoma"), ("p2", None)]
+
+
+def test_rerun_is_idempotent_and_replaces_a_patients_diagnoses(json_db, tmp_path: Path) -> None:
+    conn, cur = json_db
+    first = {
+        "patients": [
+            {
+                "PatientID": "p1",
+                "Diagnoses": [
+                    {"CancerType": "Lung", "AgeAtDiagnosis": 60},
+                    {"CancerType": "Liver", "AgeAtDiagnosis": 62},
+                ],
+            }
+        ]
+    }
+    run_import(first, conn, cur, tmp_path)
+    run_import(first, conn, cur, tmp_path)
+
+    cur.execute("SELECT cancer, age_at_dx FROM lookup.calculated_dx_data ORDER BY cancer")
+    assert cur.fetchall() == [("Liver", 62), ("Lung", 60)]
+
+    second = {"patients": [{"PatientID": "p1", "Diagnoses": [{"CancerType": "Gastric"}]}]}
+    run_import(second, conn, cur, tmp_path)
+
+    cur.execute("SELECT cancer, age_at_dx FROM lookup.calculated_dx_data")
+    assert cur.fetchall() == [("Gastric", None)]
+
+
+def test_legacy_primary_key_table_is_migrated(json_db, tmp_path: Path) -> None:
+    conn, cur = json_db
+    cur.execute("CREATE SCHEMA IF NOT EXISTS lookup")
+    cur.execute(
+        "CREATE TABLE lookup.calculated_dx_data (person_id TEXT PRIMARY KEY, code TEXT, "
+        "vocab TEXT, date DATE, cancer TEXT, age_at_dx INTEGER)"
+    )
+    conn.commit()
+    payload = {
+        "patients": [
+            {"PatientID": "p1", "Diagnoses": [{"CancerType": "Lung"}, {"CancerType": "Liver"}]}
+        ]
+    }
+
+    run_import(payload, conn, cur, tmp_path)
+
+    cur.execute("SELECT cancer FROM lookup.calculated_dx_data ORDER BY cancer")
+    assert cur.fetchall() == [("Liver",), ("Lung",)]

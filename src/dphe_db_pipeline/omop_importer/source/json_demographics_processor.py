@@ -9,6 +9,7 @@ from dphe_db_pipeline.postgres import LOOKUP_SCHEMA, table_ref
 
 logger = logging.getLogger(__name__)
 
+_COMMIT_BATCH = 500
 _UNKNOWN_VALUES = {"", "unknown", "unk", "na", "n/a", "none", "null"}
 _CANCER_MAP = {
     "breastcancer": "B",
@@ -70,8 +71,13 @@ def _normalize_cancer(value: Any) -> str | None:
     if text is None:
         return None
 
+    if text.lower() in _UNKNOWN_VALUES:
+        return None
+
     key = text.replace("_", "").replace("-", "").replace(" ", "").lower()
-    return _CANCER_MAP.get(key)
+    # Known B/O/M aliases collapse to their single-letter codes; any other
+    # label (e.g. "Lung") is kept as its cleaned text.
+    return _CANCER_MAP.get(key, text)
 
 
 def _ensure_json_mode_tables(cursor: Any, conn: Any) -> None:
@@ -91,7 +97,8 @@ def _ensure_json_mode_tables(cursor: Any, conn: Any) -> None:
     cursor.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {dx_table} (
-            person_id TEXT PRIMARY KEY,
+            dx_id BIGSERIAL,
+            person_id TEXT,
             code TEXT,
             vocab TEXT,
             date DATE,
@@ -99,6 +106,13 @@ def _ensure_json_mode_tables(cursor: Any, conn: Any) -> None:
             age_at_dx INTEGER
         );
         """
+    )
+    # Tables created by older versions had person_id as PRIMARY KEY (one dx row
+    # per patient) and no surrogate id; relax that so a patient can have several.
+    cursor.execute(f"ALTER TABLE {dx_table} DROP CONSTRAINT IF EXISTS calculated_dx_data_pkey;")
+    cursor.execute(f"ALTER TABLE {dx_table} ADD COLUMN IF NOT EXISTS dx_id BIGSERIAL;")
+    cursor.execute(
+        f"CREATE INDEX IF NOT EXISTS calculated_dx_data_person_id_idx ON {dx_table} (person_id);"
     )
     conn.commit()
 
@@ -125,30 +139,59 @@ def _upsert_patient(
         """,
         (person_id, gender, race, ethnicity, date_of_birth),
     )
-    conn.commit()
     return cursor.rowcount > 0, False
 
 
-def _upsert_dx(
+def _replace_dx(
     cursor: Any,
-    conn: Any,
     person_id: str,
-    cancer: str | None,
-    age_at_dx: int | None,
-) -> tuple[bool, bool]:
+    diagnoses: list[tuple[str | None, int | None, str | None]],
+) -> int:
+    """Replace all of a patient's dx rows; returns the number inserted.
+
+    ``diagnoses`` holds (cancer, age_at_dx, date) tuples. Deleting first keeps
+    re-imports idempotent. The caller owns the transaction.
+    """
     dx_table = table_ref("calculated_dx_data", LOOKUP_SCHEMA)
-    cursor.execute(
-        f"""
-        INSERT INTO {dx_table} (person_id, cancer, age_at_dx)
-        VALUES (%s, %s, %s)
-        ON CONFLICT (person_id) DO UPDATE
-        SET cancer = EXCLUDED.cancer,
-            age_at_dx = EXCLUDED.age_at_dx;
-        """,
-        (person_id, cancer, age_at_dx),
-    )
-    conn.commit()
-    return cursor.rowcount > 0, False
+    cursor.execute(f"DELETE FROM {dx_table} WHERE person_id = %s;", (person_id,))
+    for cancer, age_at_dx, dx_date in diagnoses:
+        cursor.execute(
+            f"""
+            INSERT INTO {dx_table} (person_id, cancer, age_at_dx, date)
+            VALUES (%s, %s, %s, %s);
+            """,
+            (person_id, cancer, age_at_dx, dx_date),
+        )
+    return len(diagnoses)
+
+
+def _extract_diagnoses(
+    record: dict[str, Any],
+) -> list[tuple[str | None, int | None, str | None]]:
+    """Return normalized (cancer, age_at_dx, date) tuples for a patient record.
+
+    Uses the "Diagnoses" list when present; otherwise the legacy top-level
+    CancerType/AgeAtDiagnosis pair counts as a single diagnosis.
+    """
+    raw = record.get("Diagnoses")
+    if isinstance(raw, list):
+        items = [d for d in raw if isinstance(d, dict)]
+    else:
+        items = [record]
+
+    seen: set[tuple[str | None, int | None, str | None]] = set()
+    result: list[tuple[str | None, int | None, str | None]] = []
+    for item in items:
+        entry = (
+            _normalize_cancer(item.get("CancerType")),
+            _normalize_age(item.get("AgeAtDiagnosis")),
+            _normalize_date(item.get("DiagnosisDate")),
+        )
+        if entry in seen:
+            continue
+        seen.add(entry)
+        result.append(entry)
+    return result
 
 
 def _load_json_files(json_path: str) -> Iterable[dict[str, Any]]:
@@ -181,18 +224,24 @@ def run_json_import(json_path: str, postgres_conn: Any, postgres_cursor: Any) ->
           "Gender": "...",
           "Race": "...",
           "DateOfBirth": "MM-DD-YYYY",
-          "CancerType": "BreastCancer|OvarianCancer|Melanoma",
-          "AgeAtDiagnosis": 50
+          "Diagnoses": [
+            {"CancerType": "Lung", "AgeAtDiagnosis": 50, "DiagnosisDate": "YYYY-MM-DD"}
+          ]
         }
       ]
     }
+    Each diagnosis becomes one lookup.calculated_dx_data row. CancerType values
+    BreastCancer/OvarianCancer/Melanoma (or B/O/M) map to B/O/M; any other
+    label is kept as given. The legacy top-level "CancerType"/"AgeAtDiagnosis"
+    pair (no "Diagnoses" list) is treated as one diagnosis.
     A bare top-level patient array is also accepted for compatibility with
     older packaged examples.
     """
     _ensure_json_mode_tables(postgres_cursor, postgres_conn)
 
     patient_inserts = patient_updates = 0
-    dx_inserts = dx_updates = 0
+    dx_inserts = 0
+    pending = 0
     skipped = 0
 
     for payload in _load_json_files(json_path):
@@ -219,8 +268,7 @@ def run_json_import(json_path: str, postgres_conn: Any, postgres_cursor: Any) ->
             race = _to_clean_text(record.get("Race"))
             ethnicity = _to_clean_text(record.get("Ethnicity"))
             date_of_birth = _normalize_date(record.get("DateOfBirth"))
-            cancer = _normalize_cancer(record.get("CancerType"))
-            age_at_dx = _normalize_age(record.get("AgeAtDiagnosis"))
+            diagnoses = _extract_diagnoses(record)
 
             inserted, updated = _upsert_patient(
                 postgres_cursor,
@@ -234,23 +282,21 @@ def run_json_import(json_path: str, postgres_conn: Any, postgres_cursor: Any) ->
             patient_inserts += int(inserted)
             patient_updates += int(updated)
 
-            inserted, updated = _upsert_dx(
-                postgres_cursor,
-                postgres_conn,
-                person_id,
-                cancer,
-                age_at_dx,
-            )
-            dx_inserts += int(inserted)
-            dx_updates += int(updated)
+            dx_inserts += _replace_dx(postgres_cursor, person_id, diagnoses)
+
+            pending += 1
+            if pending >= _COMMIT_BATCH:
+                postgres_conn.commit()
+                pending = 0
+
+    postgres_conn.commit()
 
     logger.info(
         "JSON import complete. "
         "CALCULATED_PATIENT_DATA inserted=%d, updated=%d; "
-        "CALCULATED_DX_DATA inserted=%d, updated=%d; skipped=%d",
+        "CALCULATED_DX_DATA rows inserted=%d; skipped=%d",
         patient_inserts,
         patient_updates,
         dx_inserts,
-        dx_updates,
         skipped,
     )
