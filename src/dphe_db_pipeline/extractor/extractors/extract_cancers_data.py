@@ -280,13 +280,13 @@ class CancerDataExtractor:
         # Track patient order and check if we need to write
         patient_is_new = patient_id not in self.patient_set
         if patient_is_new:
-            self.patient_order.append(patient_id)
-            self.patient_set.add(patient_id)
-
-            # Check if we've reached another 1000 patients - write CSV files
-            if len(self.patient_order) % self.patients_per_file == 0:
+            # The current batch is full - write it before this patient's rows start the next one
+            if self.patient_order and len(self.patient_order) % self.patients_per_file == 0:
                 self._write_csv_files()
                 logger.info(f"✓ Wrote CSV files for patients 1-{len(self.patient_order)}")
+
+            self.patient_order.append(patient_id)
+            self.patient_set.add(patient_id)
 
         # Process each cancer in the data
         for cancer_idx, cancer in enumerate(data):
@@ -329,8 +329,9 @@ class CancerDataExtractor:
         if not self.tumors_data and not self.attributes_data and not self.cancers_data:
             return
 
-        # Calculate which file number this batch belongs to
-        file_num = (len(self.patient_order) // self.patients_per_file)
+        # Every batch gets the next file number, so the final partial batch never
+        # reuses (and overwrites) the number of the last full batch
+        file_num = self.last_written_file_num + 1
 
         # Create subdirectories
         tumors_dir = self.output_dir / 'extracted_tumors'
@@ -462,13 +463,13 @@ class ConceptExtractor:
         # Track patient order and check if we need to write
         patient_is_new = patient_id not in self.patient_set
         if patient_is_new:
-            self.patient_order.append(patient_id)
-            self.patient_set.add(patient_id)
-
-            # Check if we've reached another 1000 patients - write CSV files
-            if len(self.patient_order) % self.patients_per_file == 0:
+            # The current batch is full - write it before this patient's rows start the next one
+            if self.patient_order and len(self.patient_order) % self.patients_per_file == 0:
                 self._write_csv_files()
                 logger.info(f"✓ Wrote CSV files for patients 1-{len(self.patient_order)}")
+
+            self.patient_order.append(patient_id)
+            self.patient_set.add(patient_id)
 
         concepts = data.get('concepts', [])
 
@@ -515,8 +516,9 @@ class ConceptExtractor:
         if not self.concepts_data:
             return
 
-        # Calculate which file number this batch belongs to
-        file_num = (len(self.patient_order) // self.patients_per_file)
+        # Every batch gets the next file number, so the final partial batch never
+        # reuses (and overwrites) the number of the last full batch
+        file_num = self.last_written_file_num + 1
 
         # Create subdirectory
         concepts_dir = self.output_dir / 'extracted_concepts'
