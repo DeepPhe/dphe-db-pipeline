@@ -1,10 +1,13 @@
 import csv
+import logging
 import os
 
 from dphe_db_pipeline.postgres import STAGING_SCHEMA, placeholders, quote_ident, table_ref
 
 from .delete_ops import drop_table
 from .query_utils import execute_many_query, execute_query
+
+logger = logging.getLogger(__name__)
 
 
 def _insert_csv_batch(
@@ -39,7 +42,7 @@ def process_a_csv_file(
     Process a CSV file by creating a table based on its name and headers, then inserting the data.
     """
     destination_table = os.path.splitext(os.path.basename(csv_path))[0]
-    print(f"Processing file: {csv_path} into table: {destination_table}")
+    logger.info("Processing file: %s into table: %s", csv_path, destination_table)
 
     # Read header row
     with open(csv_path, newline="", encoding="utf-8") as csvfile:
@@ -60,7 +63,7 @@ def process_a_csv_file(
     # get line count of csv
     with open(csv_path, encoding="utf-8") as csvfile:
         line_count = sum(1 for _ in csvfile)
-        print(f"Total lines in CSV: {line_count}")
+        logger.info("Total lines in CSV: %d", line_count)
 
     # Insert data in batches
     with open(csv_path, newline="", encoding="utf-8") as csvfile:
@@ -68,14 +71,15 @@ def process_a_csv_file(
         next(reader)  # Skip header
         data = []
         batch_number = 0
-        print(
-            f"Inserting {line_count // batch_size} batches into {destination_table}, {batch_size} inserts at a time:"
+        logger.info(
+            "Inserting %d batches into %s, %d inserts at a time",
+            line_count // batch_size,
+            destination_table,
+            batch_size,
         )
         for row in reader:
             data.append(row)
             if len(data) >= batch_size:
-                if batch_number != 0 and batch_number % 10 == 0:
-                    print()
                 _insert_csv_batch(
                     cursor,
                     conn=conn,
@@ -85,7 +89,7 @@ def process_a_csv_file(
                     commit=True,
                     destination_schema=destination_schema,
                 )
-                print(f"{batch_number:04d}", end=", ")
+                logger.debug("Inserted batch %04d", batch_number)
                 batch_number += 1
 
                 data = []
@@ -99,11 +103,9 @@ def process_a_csv_file(
                 commit=True,
                 destination_schema=destination_schema,
             )
-            print(batch_number, end=", ")
+            logger.debug("Inserted final batch %d", batch_number)
 
         conn.commit()
-        print("\nData insertion completed.")
+        logger.info("Data insertion completed.")
 
-        # appened to a process.log file that the table was written
-        with open("process.log", "a") as log_file:
-            log_file.write(f"Processed file: {csv_path} into table: {destination_table}\n")
+        logger.info("Processed file: %s into table: %s", csv_path, destination_table)

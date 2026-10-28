@@ -186,3 +186,40 @@ def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url
         assert rows == [("Course", "BulkyDisease", 1)]
     finally:
         importer.disconnect()
+
+
+def test_importer_creates_empty_attributes_table_when_csv_has_no_rows(
+    tmp_path, pg_database_url: str
+):
+    """dphe-data-api refuses to start without attributes_by_group, even when it is empty."""
+    importer_module = _load_module(
+        "src/dphe_db_pipeline/extractor/import_parsed_data.py",
+        "import_parsed_data_for_empty_test",
+    )
+    csv_path = tmp_path / "attributes_by_group.csv"
+    csv_path.write_text(
+        "attribute_name,classUri,negated,uncertain,historic,num_patients,patient_ids\n",
+        encoding="utf-8",
+    )
+
+    importer = importer_module.DatabaseImporter(pg_database_url)
+    assert importer.connect() is True
+    try:
+        assert importer.create_and_import_attributes(csv_path) is True
+        assert importer.conn.execute("SELECT COUNT(*) FROM deepphe.attributes_by_group").fetchone() == (0,)
+    finally:
+        importer.disconnect()
+
+
+def test_importer_creates_empty_attributes_table_when_csv_is_absent(pg_database_url: str):
+    importer_module = _load_module(
+        "src/dphe_db_pipeline/extractor/import_parsed_data.py",
+        "import_parsed_data_for_absent_test",
+    )
+    importer = importer_module.DatabaseImporter(pg_database_url)
+    assert importer.connect() is True
+    try:
+        assert importer._create_empty_attributes_table() is True
+        assert importer.conn.execute("SELECT COUNT(*) FROM deepphe.attributes_by_group").fetchone() == (0,)
+    finally:
+        importer.disconnect()

@@ -18,6 +18,7 @@ from dphe_db_pipeline.paths import (
 from dphe_db_pipeline.postgres import (
     advisory_lock,
     connect,
+    foreign_cdm_schemas,
     get_database_url,
     mask_database_url,
     reset_application_schemas,
@@ -34,9 +35,16 @@ logger = logging.getLogger(__name__)
 def _reset_postgres_output(database_url: str) -> None:
     """Reset the application schemas before a full PostgreSQL rebuild."""
     logger.info("Resetting PostgreSQL application schemas.")
-    conn = connect(database_url)
+    conn = connect(database_url, ensure=False)
     try:
         with advisory_lock(conn):
+            foreign = foreign_cdm_schemas(conn)
+            if foreign:
+                raise RuntimeError(
+                    "Refusing to reset: this database holds "
+                    f"{', '.join(foreign)}, which the reset would not protect if it shared "
+                    "a name with an application schema. Use a dedicated database."
+                )
             reset_application_schemas(conn, allow_unsafe=True)
     finally:
         conn.close()
@@ -158,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-extractor",
         action="store_true",
         help="Skip Stage 3 extractor.",
+    )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help=(
+            "Before Stage 1, DROP SCHEMA ... CASCADE on deepphe, staging, lookup and omop and "
+            "recreate them. Off by default: without it Stage 1 adds to what is already there."
+        ),
     )
     parser.add_argument(
         "--only-loader",
@@ -320,9 +336,17 @@ def main() -> int:
     if args.source_dir and args.source_type != "csv":
         parser.error("--source-dir can only be used with --source-type csv.")
 
+    if args.only_loader and args.skip_loader:
+        parser.error("--only-loader and --skip-loader cannot be used together.")
+    if args.only_loader and args.only_importer:
+        parser.error("--only-loader and --only-importer cannot be used together.")
+    if args.reset and args.skip_loader:
+        parser.error("--reset runs before Stage 1, so it cannot be combined with --skip-loader.")
+
     effective_source_type = (args.source_type or os.getenv("SOURCE_TYPE") or "csv").lower()
     if (
         not args.skip_importer
+        and not args.only_loader
         and effective_source_type == "csv"
         and not args.source_dir
         and not os.getenv("SOURCE_DIR")
@@ -348,7 +372,7 @@ def main() -> int:
     logger.info("Database URL: %s", mask_database_url(database_url))
 
     try:
-        if not args.skip_loader:
+        if args.reset:
             _reset_postgres_output(database_url)
 
         if not args.skip_loader:

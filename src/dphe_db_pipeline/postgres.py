@@ -209,6 +209,15 @@ def reset_application_schemas(conn: Connection, *, allow_unsafe: bool = False) -
         conn.commit()
 
 
+def foreign_cdm_schemas(conn: Connection) -> list[str]:
+    """Names of non-pipeline schemas that look like a real OMOP CDM (e.g. ``cdm``)."""
+    rows = conn.execute(
+        "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ANY(%s)",
+        (["cdm"],),
+    ).fetchall()
+    return sorted(row[0] for row in rows)
+
+
 @contextmanager
 def advisory_lock(conn: Connection, key: int = 0x44504845) -> Iterator[None]:
     """Take a transaction-scoped advisory lock for full pipeline rebuilds."""

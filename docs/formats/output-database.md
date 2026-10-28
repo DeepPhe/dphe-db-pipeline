@@ -103,5 +103,5 @@ psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM deepphe.patient_summaries;"
 uv run python -m dphe_db_pipeline.loader.tools.query_postgres count
 ```
 
-The full pipeline rebuild resets the application schemas before loading unless you
-explicitly skip the loader stage.
+The pipeline no longer resets the application schemas by default. Pass `--reset` for a full
+rebuild that drops and recreates them before Stage 1.

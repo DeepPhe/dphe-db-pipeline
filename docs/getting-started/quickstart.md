@@ -117,6 +117,7 @@ details.
 | `--skip-loader` | Skip Stage 1. `deepphe.files` must already exist. |
 | `--skip-importer` | Skip Stage 2. `omop`/`lookup` tables must already exist. |
 | `--skip-extractor` | Skip Stage 3. |
+| `--reset` | Before Stage 1, `DROP SCHEMA ... CASCADE` on the application schemas and recreate them. Off by default; refused if the database has a `cdm` schema. |
 | `--only-loader` | Run Stage 1, then stop. |
 | `--only-importer` | Run Stages 1 and 2, then stop. |
 | `--skip-clean` | Keep existing Stage 3 CSVs instead of deleting them first. |

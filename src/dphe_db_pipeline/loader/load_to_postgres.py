@@ -58,17 +58,8 @@ def _extract_doc_parts(base_name: str, document: dict) -> tuple[str, str]:
     return (match.group('patient_id'), match.group('document_number')) if match else ('', '')
 
 
-def _escape_like(value: str) -> str:
-    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-
-
-def _legacy_timestamped_doc_like(patient_id: str, document_number: str) -> str:
-    escaped_patient_id = _escape_like(patient_id)
-    return f'{escaped_patient_id}\\_%\\_D\\_{document_number}\\_Doc.json'
-
-
-def _storage_entry(name: str, content: bytes) -> tuple[str, str]:
-    """Return the storage key and legacy duplicate pattern for an input file.
+def _storage_entry(name: str, content: bytes) -> str:
+    """Return the storage key for an input file.
 
     DeepPhe document filenames include a run timestamp, so repeated pipeline
     runs can otherwise store the same source report many times under different
@@ -77,33 +68,29 @@ def _storage_entry(name: str, content: bytes) -> tuple[str, str]:
     """
     base = _basename(name)
     if not base.endswith('_Doc.json'):
-        return base, ''
+        return base
 
     try:
         document = json.loads(content.decode('utf-8'))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return base, ''
+        return base
 
     if not isinstance(document, dict):
-        return base, ''
+        return base
 
-    patient_id, document_number = _extract_doc_parts(base, document)
+    patient_id, _document_number = _extract_doc_parts(base, document)
     document_name = str(document.get('name') or '').strip()
     if not patient_id or not document_name:
-        return base, ''
+        return base
 
     stable_stem = _basename(document_name).removesuffix('.json')
     if not stable_stem:
-        return base, ''
-
-    legacy_like = (
-        _legacy_timestamped_doc_like(patient_id, document_number) if document_number else ''
-    )
+        return base
 
     if stable_stem.startswith(f'{patient_id}_'):
-        return f'{stable_stem.removesuffix("_Doc")}_Doc.json', legacy_like
+        return f'{stable_stem.removesuffix("_Doc")}_Doc.json'
 
-    return f'{patient_id}_{stable_stem.removesuffix("_Doc")}_Doc.json', legacy_like
+    return f'{patient_id}_{stable_stem.removesuffix("_Doc")}_Doc.json'
 
 # OS/filesystem metadata files that should never be ingested as patient data.
 _IGNORED_BASENAMES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
@@ -127,7 +114,12 @@ def _is_metadata_file(name: str) -> bool:
 
 
 def _ensure_schema(conn):
-    """Ensure the files table exists with expected columns and indexes."""
+    """Ensure the files table exists with expected columns and indexes.
+
+    The primary key already indexes ``filename`` for equality lookups. The
+    ``text_pattern_ops`` index serves prefix lookups (``LIKE 'x%'`` and
+    ``starts_with``), which a default-collation btree cannot.
+    """
     cur = conn.cursor()
     files_table = table_ref("files", DEEPPHE_SCHEMA)
     cur.execute(f'''
@@ -137,9 +129,29 @@ def _ensure_schema(conn):
             encoding TEXT NOT NULL DEFAULT 'raw'
         )
     ''')
-    cur.execute(f'CREATE INDEX IF NOT EXISTS idx_files_filename ON {files_table}(filename)')
+    cur.execute(
+        f'CREATE INDEX IF NOT EXISTS files_filename_pattern '
+        f'ON {files_table} (filename text_pattern_ops)'
+    )
     conn.commit()
 
+
+def _files_table_exists(conn) -> bool:
+    files_table = table_ref("files", DEEPPHE_SCHEMA)
+    row = conn.execute("SELECT to_regclass(%s)", (files_table,)).fetchone()
+    return row is not None and row[0] is not None
+
+
+def _is_loadable_zip(path: Path) -> bool:
+    """True for DeepPhe JSON output zips; False for summary tables and retry leftovers.
+
+    ``DeepPhe_Table_*.bsv.zip`` hold summary tables, and ``*.attempt_*`` folders
+    hold partial first attempts of a retried piece. Loading either would write
+    non-patient files, or let a partial file overwrite a good one.
+    """
+    if path.name.lower().endswith('.bsv.zip'):
+        return False
+    return not any('.attempt_' in part for part in path.parts)
 
 def process_single_zip(
     zip_path,
@@ -176,7 +188,7 @@ def process_single_zip(
 
     try:
         # Read all files from zip first (parallel processing - no lock needed)
-        file_data_list = []  # tuples of (filename, content_bytes, encoding, legacy_like)
+        file_data_list = []  # tuples of (filename, content_bytes, encoding)
         with ZipFile(zip_path, 'r') as zf:
             # Get list of files in zip (exclude directories and OS metadata)
             file_list = [
@@ -193,8 +205,8 @@ def process_single_zip(
                     store_bytes, encoding = maybe_compress(value, algo_name, compress_fn, min_compress_bytes)
 
                     # Store data for batch insertion.
-                    storage_key, legacy_like = _storage_entry(file_name, value)
-                    file_data_list.append((storage_key, store_bytes, encoding, legacy_like))
+                    storage_key = _storage_entry(file_name, value)
+                    file_data_list.append((storage_key, store_bytes, encoding))
 
                     loaded_count += 1
                     total_bytes += len(value)
@@ -208,18 +220,10 @@ def process_single_zip(
         files_table = table_ref("files", DEEPPHE_SCHEMA)
 
         try:
-            _ensure_schema(conn)
-
-            legacy_patterns = [
-                (legacy_like,)
-                for _key, _content, _encoding, legacy_like in file_data_list
-                if legacy_like
-            ]
-            if legacy_patterns:
-                cursor.executemany(
-                    f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
-                    legacy_patterns,
-                )
+            # The parent creates the table and indexes once. Re-running CREATE INDEX IF NOT
+            # EXISTS in every worker queues behind the other workers' write locks.
+            if not _files_table_exists(conn):
+                _ensure_schema(conn)
 
             cursor.executemany(
                 f"""
@@ -229,10 +233,7 @@ def process_single_zip(
                 SET content = EXCLUDED.content,
                     encoding = EXCLUDED.encoding
                 """,
-                [
-                    (storage_key, content_bytes, encoding)
-                    for storage_key, content_bytes, encoding, _legacy_like in file_data_list
-                ],
+                file_data_list,
             )
 
             conn.commit()
@@ -313,8 +314,14 @@ def load_files_to_db(
         workers = num_processes if num_processes and num_processes > 0 else (os.cpu_count() or 4)
 
         # Find all zip files recursively
-        zip_files = list(zipdir_path.rglob('*.zip'))
-        logger.info("Found %d zip files in %s", len(zip_files), zipdir)
+        all_zips = sorted(zipdir_path.rglob('*.zip'))
+        zip_files = [z for z in all_zips if _is_loadable_zip(z)]
+        logger.info(
+            "Found %d zip files in %s (skipped %d summary-table or retry-attempt zips)",
+            len(zip_files),
+            zipdir,
+            len(all_zips) - len(zip_files),
+        )
         logger.info("Processing with %d parallel processes...", workers)
 
         # Process zip files in parallel
@@ -366,12 +373,7 @@ def load_files_to_db(
                     store_bytes, encoding = maybe_compress(value, algo_name_main, compress_fn_main, min_compress_bytes)
 
                     # Store in PostgreSQL (will replace if key exists)
-                    storage_key, legacy_like = _storage_entry(file_name, value)
-                    if legacy_like:
-                        cursor.execute(
-                            f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
-                            (legacy_like,),
-                        )
+                    storage_key = _storage_entry(file_name, value)
                     cursor.execute(
                         f"""
                         INSERT INTO {files_table} (filename, content, encoding)
@@ -423,12 +425,7 @@ def load_files_to_db(
                 store_bytes, encoding = maybe_compress(value, algo_name_main, compress_fn_main, min_compress_bytes)
 
                 # Store in PostgreSQL
-                storage_key, legacy_like = _storage_entry(file_path.name, value)
-                if legacy_like:
-                    cursor.execute(
-                        f"DELETE FROM {files_table} WHERE filename LIKE %s ESCAPE '\\'",
-                        (legacy_like,),
-                    )
+                storage_key = _storage_entry(file_path.name, value)
                 cursor.execute(
                     f"""
                     INSERT INTO {files_table} (filename, content, encoding)

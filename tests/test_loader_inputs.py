@@ -77,16 +77,6 @@ def test_load_deduplicates_timestamped_deepphe_documents_by_name(
 
     assert load_files_to_db(str(first_source), pg_database_url, compress="none") == (1, 0)
 
-    conn = connect(pg_database_url)
-    try:
-        conn.execute(
-            "INSERT INTO deepphe.files (filename, content, encoding) VALUES (%s, %s, %s)",
-            ("fake_patient1_99999999999999_D_1_Doc.json", first_doc.encode("utf-8"), "raw"),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
     assert load_files_to_db(str(second_source), pg_database_url, compress="none") == (1, 0)
 
     rows = _stored_rows(pg_database_url)
@@ -189,3 +179,46 @@ def test_load_zip_missing_file_raises(tmp_path: Path, pg_database_url: str) -> N
         load_files_to_db(
             str(tmp_path), pg_database_url, zip_file=str(tmp_path / "missing.zip")
         )
+
+
+def test_files_table_has_pattern_index_and_no_redundant_index(
+    tmp_path: Path, pg_database_url: str
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.json").write_text("{}", encoding="utf-8")
+
+    load_files_to_db(str(source), pg_database_url, compress="none")
+
+    conn = connect(pg_database_url)
+    try:
+        defs = [
+            row[0]
+            for row in conn.execute(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = 'deepphe' AND tablename = 'files'"
+            )
+        ]
+    finally:
+        conn.close()
+    assert any("text_pattern_ops" in d for d in defs)
+    assert not any("idx_files_filename" in d for d in defs)
+
+
+def test_zipdir_skips_summary_tables_and_retry_attempts(
+    tmp_path: Path, pg_database_url: str
+) -> None:
+    zipdir = tmp_path / "zips"
+    (zipdir / "piece.attempt_1").mkdir(parents=True)
+    with zipfile.ZipFile(zipdir / "json_good.zip", "w") as zf:
+        zf.writestr("1.json", '{"ok": 1}')
+    with zipfile.ZipFile(zipdir / "piece.attempt_1" / "json_partial.zip", "w") as zf:
+        zf.writestr("2.json", '{"partial": 1}')
+    with zipfile.ZipFile(zipdir / "DeepPhe_Table_Cancer.bsv.zip", "w") as zf:
+        zf.writestr("table.bsv", "a|b")
+
+    loaded, errors = load_files_to_db(
+        ".", pg_database_url, zipdir=str(zipdir), num_processes=2, compress="none"
+    )
+
+    assert (loaded, errors) == (1, 0)
+    assert set(_stored_rows(pg_database_url)) == {"1.json"}

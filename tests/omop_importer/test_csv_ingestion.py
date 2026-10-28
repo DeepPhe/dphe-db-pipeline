@@ -31,7 +31,6 @@ def _ingest(database_url: str, csv_path: Path) -> None:
 def test_process_csv_file_creates_table_and_inserts_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_database_url: str
 ) -> None:
-    # process_a_csv_file appends to ./process.log; run in tmp_path to contain it.
     monkeypatch.chdir(tmp_path)
 
     csv_path = tmp_path / "DEMOGRAPHIC_BRCAOVCA_VW.csv"
