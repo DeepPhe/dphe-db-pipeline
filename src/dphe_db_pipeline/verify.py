@@ -41,6 +41,7 @@ BITMAP_TABLES = (
     *LOOKUP_TABLES,
 )
 DATE_SAMPLE = 1000
+NAME_FETCH_SIZE = 10000
 
 
 @dataclass
@@ -187,10 +188,22 @@ def verify(
             ("doc", "cancers", "concepts", "patient_stub", "other"), 0
         )
         file_pids: set[str] = set()
-        for (name,) in conn.execute(f"SELECT filename FROM {DEEPPHE_SCHEMA}.files"):
-            kind = _file_kind(name)
-            kinds[kind] += 1
-            if kind != "doc":
+        # Docs are the vast majority of rows: count them in SQL and never fetch their names.
+        kinds["doc"] = int(
+            _scalar(
+                conn,
+                f"SELECT count(*) FROM {DEEPPHE_SCHEMA}.files WHERE filename LIKE '%%\\_Doc.json'",
+            )
+        )
+        with conn.cursor(name="verify_file_names") as names:
+            names.itersize = NAME_FETCH_SIZE
+            names.execute(
+                f"SELECT filename FROM {DEEPPHE_SCHEMA}.files "
+                "WHERE filename NOT LIKE '%%\\_Doc.json'"
+            )
+            for (name,) in names:
+                kind = _file_kind(name)
+                kinds[kind] += 1
                 pid = patient_id_of(name)
                 if pid is not None and kind != "other":
                     file_pids.add(pid)
