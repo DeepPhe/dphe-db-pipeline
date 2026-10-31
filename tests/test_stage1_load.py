@@ -184,3 +184,48 @@ def test_corrupt_zip_fails_without_names(
         _load(pg_database_url, [root])
     text = caplog.text + str(exc.value)
     assert str(P1) not in text and "9000000" not in text
+
+
+def _zip_entries(path: Path) -> list[tuple[str, bytes]]:
+    import zipfile
+
+    with zipfile.ZipFile(path) as zf:
+        return [(n, zf.read(n)) for n in zf.namelist()]
+
+
+def test_audit_row_comes_from_the_winner_across_runs(
+    tmp_path: Path, pg_database_url: str
+) -> None:
+    a = make_run(tmp_path, "a", [P1], decoys=False, note_names=True, doc_date="202601010101")
+    b = make_run(tmp_path, "b", [P1], decoys=False, note_names=True, doc_date="202601010101")
+    zb = next((b / "output").rglob("*.zip"))
+    fixed = []
+    for name, data in _zip_entries(zb):
+        if name.endswith("_Doc.json"):
+            doc = json.loads(data)
+            doc["date"] = doc["name"].rsplit("-", 1)[1] + "0000"  # already correct
+            data = json.dumps(doc, separators=(",", ":")).encode()
+        fixed.append((name, data))
+    _write_zip(zb, fixed)
+    _load(pg_database_url, [a, b])  # b wins; a's copies would have been fixed
+    with connect(pg_database_url) as conn:
+        assert conn.execute("SELECT count(*) FROM deepphe.doc_date_fix").fetchone()[0] == 0
+
+
+def test_audit_row_comes_from_the_last_duplicate_in_one_zip(
+    tmp_path: Path, pg_database_url: str
+) -> None:
+    def doc(date: str) -> bytes:
+        return json.dumps(
+            {"id": "5_20260101010101_D_1", "name": "n-20200115", "date": date}
+        ).encode()
+
+    name = "5_20260101010101_D_1_Doc.json"
+    root = tmp_path / "r"
+    _write_zip(
+        root / "json_000000001.json.zip",
+        [(name, doc("202601010101")), (f"sub/{name}", doc("202001150000"))],
+    )
+    _load(pg_database_url, [root])
+    with connect(pg_database_url) as conn:
+        assert conn.execute("SELECT count(*) FROM deepphe.doc_date_fix").fetchone()[0] == 0

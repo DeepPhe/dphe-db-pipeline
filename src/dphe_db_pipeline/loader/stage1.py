@@ -310,9 +310,10 @@ def _process_source(job: tuple[Source, str, str]) -> dict[str, Any]:
                     info = dup_info.setdefault(key, [1, {direct_digests[key]}])
                     info[0] += 1
                     info[1].add(digest)
+                if new is not None:
+                    audit[key] = (old, new)
                 else:
-                    if new is not None:
-                        audit[key] = (old, new)
+                    audit.pop(key, None)
                 direct[key] = (key, store, encoding)
                 direct_digests[key] = digest
             except Exception as exc:
@@ -469,9 +470,10 @@ def load_sources(
             )
             conn.execute(
                 f"INSERT INTO {_t('doc_date_fix')} (filename, old_date, new_date) "
+                f"SELECT filename, old_date, new_date FROM ("
                 f"SELECT DISTINCT ON (filename) filename, old_date, new_date FROM {stage} "
+                "ORDER BY filename, rank DESC, entry_index DESC) winner "
                 "WHERE new_date IS NOT NULL "
-                "ORDER BY filename, rank DESC, entry_index DESC "
                 "ON CONFLICT (filename) DO NOTHING"
             )
             conn.execute(
