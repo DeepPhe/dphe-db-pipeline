@@ -14,7 +14,7 @@ if str(SRC_DIR) not in sys.path:
 
 def main() -> int:
     """Load and run the packaged CLI after frozen-process initialization."""
-    from dphe_db_pipeline.pipeline import main as package_main
+    from dphe_db_pipeline.cli import main as package_main
 
     return package_main()
 

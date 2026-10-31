@@ -405,6 +405,7 @@ def load_sources(
     database_url: str,
     runs: list[RunSources],
     processes: int | None = None,
+    scan: Prescan | None = None,
 ) -> Stage1Result:
     """Load every JSON source of ``runs`` into ``deepphe.files`` with fixed precedence."""
     workers = processes if processes and processes > 0 else min(os.cpu_count() or 4, 12)
@@ -417,10 +418,11 @@ def load_sources(
         files_before = fetchone_required(conn.execute(f"SELECT count(*) FROM {_t('files')}"))[0]
         conn.commit()
 
-        try:
-            scan = prescan(sources, workers)
-        except Exception as exc:
-            raise Stage1Error(f"Pre-scan failed: {type(exc).__name__}") from exc
+        if scan is None:
+            try:
+                scan = prescan(sources, workers)
+            except Exception as exc:
+                raise Stage1Error(f"Pre-scan failed: {type(exc).__name__}") from exc
         pids = frozenset(scan.multi_source_pids())
         keys = frozenset(scan.multi_source_keys())
         logger.info(

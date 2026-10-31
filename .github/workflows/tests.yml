@@ -51,9 +51,9 @@ jobs:
 
       # Confirms the install is usable end to end on this OS: the
       # `dphe-pipeline` console script resolves, the bundled example data is
-      # packaged, and a default 3-stage run completes.
+      # packaged, and the example load completes.
       - name: Smoke-test the installed CLI
-        run: uv run dphe-pipeline
+        run: uv run dphe-pipeline load --db postgresql://dphe:dphe@localhost:55432/dphe_ci --example
 
   lint:
     name: ruff + mypy

@@ -40,11 +40,17 @@ def builtin_labels() -> list[str]:
     return [t.label for t in BUILTIN_CANCER_TYPES]
 
 
-def parse_cancer_types(spec: str | None) -> list[CancerType]:
-    """Choose built-in types from a comma-separated list; None or empty selects all 12."""
+def parse_cancer_types(
+    spec: str | None, available: list[CancerType] | None = None
+) -> list[CancerType]:
+    """Choose types from a comma-separated list; None or empty selects all of ``available``.
+
+    ``available`` defaults to the 12 built-in types.
+    """
+    pool = list(BUILTIN_CANCER_TYPES) if available is None else list(available)
     if spec is None or not spec.strip():
-        return list(BUILTIN_CANCER_TYPES)
-    by_label = {t.label.lower(): t for t in BUILTIN_CANCER_TYPES}
+        return pool
+    by_label = {t.label.lower(): t for t in pool}
     chosen: list[CancerType] = []
     for raw in spec.split(","):
         name = raw.strip()
@@ -53,7 +59,7 @@ def parse_cancer_types(spec: str | None) -> list[CancerType]:
         found = by_label.get(name.lower())
         if found is None:
             raise CancerTypeError(
-                f"Unknown cancer type {name!r}. Valid types: {', '.join(builtin_labels())}"
+                f"Unknown cancer type {name!r}. Valid types: {', '.join(t.label for t in pool)}"
             )
         if found in chosen:
             raise CancerTypeError(f"Cancer type {found.label!r} listed more than once.")

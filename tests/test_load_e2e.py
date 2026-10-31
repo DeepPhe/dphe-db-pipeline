@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+from psycopg import conninfo
+
+from dphe_db_pipeline import load as load_module
+from dphe_db_pipeline.cli import main
+from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
+from dphe_db_pipeline.postgres import connect
+from dphe_db_pipeline.verify import API_TABLES
+from tests.fixtures import make_run
+from tests.test_extractor_stage3 import _snapshot
+
+P1, P2, P3 = 900000001, 900000002, 900000003
+
+
+def _url(base: str, dbname: str) -> str:
+    params = dict(conninfo.conninfo_to_dict(base))
+    params["dbname"] = dbname
+    return conninfo.make_conninfo(**params)
+
+
+def _drop_db(base: str, dbname: str) -> None:
+    params = dict(conninfo.conninfo_to_dict(base))
+    params["dbname"] = "postgres"
+    with psycopg.connect(conninfo.make_conninfo(**params), autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)')
+
+
+@pytest.fixture
+def new_db(pg_database_url: str):
+    names = ["dphe_test_load_a", "dphe_test_load_b"]
+    for n in names:
+        _drop_db(pg_database_url, n)
+    yield lambda i=0: _url(pg_database_url, names[i])
+    for n in names:
+        _drop_db(pg_database_url, n)
+
+
+def _runs(tmp_path: Path) -> list[Path]:
+    return [make_run(tmp_path, "a", [P1, P2]), make_run(tmp_path, "b", [P2, P3])]
+
+
+def _load(url: str, runs: list[Path], work: Path, *extra: str) -> int:
+    return main(["load", "--db", url, "--runs", *map(str, runs), "--work-dir", str(work), *extra])
+
+
+def _omop_counts(url: str) -> list[int]:
+    with psycopg.connect(url) as conn:
+        return [
+            conn.execute(f"SELECT count(*) FROM cdm.{t}").fetchone()[0]
+            for t in ("person", "concept", "condition_occurrence")
+        ]
+
+
+def test_load_creates_database_and_refuses_second_run(
+    tmp_path: Path, new_db, omop_database_url: str
+) -> None:
+    before = _omop_counts(omop_database_url)
+    runs = _runs(tmp_path)
+    assert _load(new_db(), runs, tmp_path / "w", "--omop", omop_database_url) == 0
+    with connect(new_db()) as conn:
+        for table in (*API_TABLES, "load_sources", "load_conflicts", "load_state"):
+            assert conn.execute("SELECT to_regclass(%s)", (f"deepphe.{table}",)).fetchone()[0]
+        statuses = dict(conn.execute("SELECT step, status FROM deepphe.load_state").fetchall())
+        assert set(statuses.values()) == {"ok"}
+        assert {"preflight", "stage1", "demographics", "stage3", "verify"} <= set(statuses)
+        # the decoys (smoke, merged, attempt zips) were not loaded
+        assert conn.execute("SELECT count(*) FROM deepphe.load_sources").fetchone()[0] == 4
+        assert conn.execute("SELECT count(*) FROM deepphe.load_conflicts").fetchone()[0] > 0
+    assert _load(new_db(), runs, tmp_path / "w2", "--omop", omop_database_url) == 1
+    assert _omop_counts(omop_database_url) == before
+
+
+def test_resume_after_stage3_failure_matches_clean_load(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = _runs(tmp_path)
+    real = load_module.run_regeneration
+
+    def boom(*a, **k):
+        raise RuntimeError("forced")
+
+    monkeypatch.setattr(load_module, "run_regeneration", boom)
+    assert _load(new_db(0), runs, tmp_path / "w") == 1
+    with connect(new_db(0)) as conn:
+        statuses = dict(conn.execute("SELECT step, status FROM deepphe.load_state").fetchall())
+    assert statuses["stage1"] == "ok" and statuses["stage3"] == "failed"
+
+    monkeypatch.setattr(load_module, "run_regeneration", real)
+    assert _load(new_db(0), runs, tmp_path / "w") == 1  # refuses without --resume
+    assert _load(new_db(0), runs, tmp_path / "w", "--resume") == 0
+    assert _load(new_db(1), runs, tmp_path / "w2") == 0
+    assert _snapshot(new_db(0)) == _snapshot(new_db(1))
+    with connect(new_db(0)) as a, connect(new_db(1)) as b:
+        q = "SELECT filename, content FROM deepphe.files ORDER BY filename"
+        assert [tuple(r) for r in a.execute(q)] == [tuple(r) for r in b.execute(q)]
+
+
+def test_resume_with_different_inputs_refuses(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = _runs(tmp_path)
+    monkeypatch.setattr(load_module, "run_regeneration", lambda *a, **k: 1 / 0)
+    assert _load(new_db(), runs, tmp_path / "w") == 1
+    other = [make_run(tmp_path, "c", [P1])]
+    assert _load(new_db(), other, tmp_path / "w", "--resume") == 1
+
+
+def test_target_with_cdm_schema_refuses(tmp_path: Path, pg_database_url: str) -> None:
+    with connect(pg_database_url) as conn:
+        conn.execute("CREATE SCHEMA IF NOT EXISTS cdm")
+        conn.commit()
+    try:
+        assert _load(pg_database_url, _runs(tmp_path), tmp_path / "w") == 1
+    finally:
+        with connect(pg_database_url) as conn:
+            conn.execute("DROP SCHEMA IF EXISTS cdm CASCADE")
+            conn.commit()
+
+
+def test_existing_empty_target_is_accepted(tmp_path: Path, pg_database_url: str, new_db) -> None:
+    params = dict(conninfo.conninfo_to_dict(pg_database_url))
+    params["dbname"] = "postgres"
+    with psycopg.connect(conninfo.make_conninfo(**params), autocommit=True) as conn:
+        conn.execute('CREATE DATABASE "dphe_test_load_a"')
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 0
+
+
+def test_db_equal_to_omop_refuses(tmp_path: Path, omop_database_url: str) -> None:
+    rc = _load(omop_database_url, _runs(tmp_path), tmp_path / "w", "--omop", omop_database_url)
+    assert rc == 1
+
+
+def test_work_dir_too_small_refuses(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        load_module.shutil, "disk_usage", lambda p: SimpleNamespace(total=1, used=1, free=1)
+    )
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
+    with psycopg.connect(_url(new_db(), "postgres")) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM pg_database WHERE datname = 'dphe_test_load_a'"
+        ).fetchone()
+    assert exists is None  # preflight writes nothing
+
+
+def test_example_loads_without_omop(tmp_path: Path, new_db) -> None:
+    assert main(["load", "--db", new_db(), "--example", "--work-dir", str(tmp_path / "w")]) == 0
+    with connect(new_db()) as conn:
+        for t in LOOKUP_SUMMARY_TABLE_NAMES:
+            assert conn.execute("SELECT to_regclass(%s)", (f"deepphe.{t}",)).fetchone()[0]
+        assert conn.execute("SELECT count(*) FROM deepphe.patient_id_mapping").fetchone()[0] > 0

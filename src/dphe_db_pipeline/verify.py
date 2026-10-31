@@ -152,7 +152,7 @@ def verify(
 ) -> VerifyReport:
     """Run all checks against ``database_url``; never prints a patient id or file name."""
     report = VerifyReport()
-    conn = connect(database_url)
+    conn = connect(database_url, ensure=False)
     try:
         for table in API_TABLES:
             if _table_exists(conn, DEEPPHE_SCHEMA, table):
@@ -275,13 +275,17 @@ def _check_stage1(conn: psycopg.Connection, report: VerifyReport) -> None:
 
 def _check_omop(conn: psycopg.Connection, expect_omop: bool, report: VerifyReport) -> None:
     has_source = _table_exists(conn, "lookup", "omop_source")
-    if not (expect_omop or has_source):
+    row = (
+        conn.execute("SELECT found, missing FROM lookup.omop_source LIMIT 1").fetchone()
+        if has_source
+        else None
+    )
+    if row is None and not expect_omop:
         return
-    if not has_source:
-        report.failures.append("OMOP was expected but lookup.omop_source is missing")
+    if row is None:
+        report.failures.append("OMOP was expected but lookup.omop_source has no record of it")
         return
-    row = conn.execute("SELECT found, missing FROM lookup.omop_source LIMIT 1").fetchone()
-    found, missing = (int(row[0]), int(row[1])) if row else (0, 0)
+    found, missing = int(row[0]), int(row[1])
     report.counts["omop_patients_found"] = found
     report.counts["omop_patients_missing"] = missing
     if found == 0:
