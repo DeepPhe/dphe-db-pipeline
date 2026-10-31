@@ -19,11 +19,41 @@ For local development the repository includes a Docker Compose service:
 ```bash
 uv sync
 docker compose up -d postgres
-uv run dphe-pipeline   # runs the bundled example end to end
+uv run dphe-pipeline load --db postgresql://dphe:dphe@localhost:55432/dphe_example --example
 ```
 
-See [QUICKSTART.md](QUICKSTART.md) for installation details, the default run, and the
-common CLI parameters for pointing the pipeline at your own data.
+## Load DeepPhe output
+
+`load` puts one or more DeepPhe runs into a database of its own (never the OMOP database). The
+database is created if it is missing; an existing empty one is accepted; one that already has a
+`deepphe` schema or looks like OMOP is refused. The order of `--runs` is the precedence: a later run
+wins for a file found in more than one.
+
+```bash
+# DeepPhe output only
+dphe-pipeline load --db postgresql://user:pw@host/dphe_viz --runs /data/run-1 /data/run-2
+
+# plus demographics and cancer types from an OMOP database (opened read-only)
+dphe-pipeline load --db postgresql://user:pw@host/dphe_viz --omop postgresql://user:pw@host/OMOP \
+    --cancer-types Breast,Ovarian,Melanoma --runs /data/run-*
+
+dphe-pipeline verify --db postgresql://user:pw@host/dphe_viz          # re-run the checks
+dphe-pipeline phenotypes --omop postgresql://user:pw@host/OMOP --schema deepphe_phenotypes \
+    --runs /data/run-*                                                # summary tables, new schema
+dphe-pipeline compare --a URL_A --b URL_B                             # counts and digests only
+```
+
+Stage 3 writes work files to `--work-dir` (default `./dphe-work/<db name>`). In Docker, mount a host
+directory at `/work`, or the load refuses to start:
+
+```bash
+docker build -t dphe-pipeline:dev .
+docker run --rm --network host -v $PWD/work:/work dphe-pipeline:dev \
+    load --db postgresql://dphe:dphe@localhost:55432/dphe_docker --example
+```
+
+Output holds counts only: no patient IDs, file names or note text. See
+[docs/plan-streamlined-loader.md](docs/plan-streamlined-loader.md) for the design.
 
 ## Pipeline stages
 
