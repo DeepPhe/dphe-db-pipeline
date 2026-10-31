@@ -90,21 +90,45 @@ def _create_database(url: str) -> None:
         conn.execute(f"CREATE DATABASE {quote_ident(db_name(url))}")
 
 
+def _readonly(url: str) -> psycopg.Connection:
+    conn = psycopg.connect(url)
+    conn.read_only = True
+    return conn
+
+
 def _inspect_target(url: str) -> bool:
-    """Return True when the target already has a deepphe schema; raise if it is not usable."""
-    with connect(url, ensure=False) as conn:
-        schemas = {
-            r[0]
-            for r in conn.execute("SELECT schema_name FROM information_schema.schemata").fetchall()
-        }
+    """Return True when the target already has a deepphe schema; raise if it is not usable.
+
+    Uses a read-only connection and the catalogs (information_schema hides objects the
+    role cannot see).
+    """
+    with _readonly(url) as conn:
+        schemas = {r[0] for r in conn.execute("SELECT nspname FROM pg_namespace").fetchall()}
         has_person = conn.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_name = 'person' LIMIT 1"
+            "SELECT 1 FROM pg_class WHERE relname = 'person' "
+            "AND relkind IN ('r', 'p', 'v', 'm', 'f') LIMIT 1"
         ).fetchone()
     if "cdm" in schemas or has_person:
         raise LoadError(
             "The target database looks like an OMOP database (cdm schema or person table)."
         )
     return "deepphe" in schemas
+
+
+def _check_resume_fingerprint(url: str, fingerprint: dict[str, Any]) -> None:
+    """Refuse unless the target has a load_state whose preflight fingerprint matches."""
+    with _readonly(url) as conn:
+        found = conn.execute("SELECT to_regclass('deepphe.load_state')").fetchone()
+        row = None
+        if found is not None and found[0] is not None:
+            row = conn.execute(
+                "SELECT detail FROM deepphe.load_state WHERE step = 'preflight'"
+            ).fetchone()
+    if row is None or row[0] != fingerprint:
+        raise LoadError(
+            "--resume: the target is not a resumable load of these inputs "
+            "(no load state, or fingerprint mismatch)."
+        )
 
 
 def _nearest_existing(path: Path) -> Path:
@@ -195,6 +219,9 @@ def _run(opts: LoadOptions) -> None:
     check_work_dir(work_dir, len(scan.pid_sources))
     fingerprint = _fingerprint(runs)
 
+    if has_deepphe:
+        _check_resume_fingerprint(opts.db_url, fingerprint)
+
     if not exists:
         _create_database(opts.db_url)
         logger.info("Created database %s", db_name(opts.db_url))
@@ -205,15 +232,7 @@ def _run(opts: LoadOptions) -> None:
         conn.commit()
         ensure_load_state(conn)
         conn.commit()
-        if has_deepphe:
-            row = conn.execute(
-                "SELECT detail FROM deepphe.load_state WHERE step = 'preflight'"
-            ).fetchone()
-            if row is None or row[0] != fingerprint:
-                raise LoadError(
-                    "--resume: the inputs differ from the original load (fingerprint mismatch)."
-                )
-        else:
+        if not has_deepphe:
             record_step(conn, "preflight", "ok", fingerprint)
 
         types = opts.cancer_types if opts.cancer_types is not None else list(BUILTIN_CANCER_TYPES)

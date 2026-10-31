@@ -156,3 +156,22 @@ def test_example_loads_without_omop(tmp_path: Path, new_db) -> None:
         for t in LOOKUP_SUMMARY_TABLE_NAMES:
             assert conn.execute("SELECT to_regclass(%s)", (f"deepphe.{t}",)).fetchone()[0]
         assert conn.execute("SELECT count(*) FROM deepphe.patient_id_mapping").fetchone()[0] > 0
+
+
+def test_resume_on_v1_shaped_database_refuses_and_creates_nothing(
+    tmp_path: Path, new_db
+) -> None:
+    params = dict(conninfo.conninfo_to_dict(new_db()))
+    params["dbname"] = "postgres"
+    with psycopg.connect(conninfo.make_conninfo(**params), autocommit=True) as conn:
+        conn.execute('CREATE DATABASE "dphe_test_load_a"')
+    with psycopg.connect(new_db()) as conn:
+        conn.execute("CREATE SCHEMA deepphe")
+        conn.execute("CREATE TABLE deepphe.files (filename text PRIMARY KEY)")
+        conn.commit()
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w", "--resume") == 1
+    with psycopg.connect(new_db()) as conn:
+        assert conn.execute("SELECT to_regclass('deepphe.load_state')").fetchone()[0] is None
+        assert (
+            conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'lookup'").fetchone() is None
+        )
