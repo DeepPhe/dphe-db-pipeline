@@ -119,15 +119,46 @@ def test_doc_dates_fixed_at_load(tmp_path: Path, pg_database_url: str) -> None:
     files = _files(pg_database_url)
     docs = {k: v for k, v in files.items() if k.endswith("_Doc.json")}
     assert docs
-    for body in docs.values():
-        assert json.loads(body)["date"] == "202001150000"
+    assert len(docs) > 1
+    expected = {}
+    for key, body in docs.items():
+        doc = json.loads(body)
+        expected[key] = doc["name"].rsplit("-", 1)[1] + "0000"
+        assert doc["date"] == expected[key]
+    assert len(set(expected.values())) > 1  # each Doc has its own date
     with connect(pg_database_url) as conn:
         audit = conn.execute(
             "SELECT filename, old_date, new_date FROM deepphe.doc_date_fix"
         ).fetchall()
         assert {r[0] for r in audit} == set(docs)
         assert {r[1] for r in audit} == {"202601010101"}
-        assert {r[2] for r in audit} == {"202001150000"}
+        assert {r[0]: r[2] for r in audit} == expected
+
+
+def test_patient_split_across_runs_with_disjoint_docs(
+    tmp_path: Path, pg_database_url: str
+) -> None:
+    """BOM's case: only the 3 patient-level keys conflict; every Doc is stored."""
+    a = make_run(tmp_path, "a", [P1], decoys=False, note_names=True, note_offset=0)
+    b = make_run(tmp_path, "b", [P1], decoys=False, note_names=True, note_offset=100)
+    _load(pg_database_url, [a, b])
+    with connect(pg_database_url) as conn:
+        conflicts = {r[0] for r in conn.execute("SELECT filename FROM deepphe.load_conflicts")}
+    assert conflicts == {f"{P1}.json", f"{P1}_Cancers.json", f"{P1}_Concepts.json"}
+    docs_a = {n for n in _zip_names(a) if n.endswith("_Doc.json")}
+    stored_docs = [k for k in _files(pg_database_url) if k.endswith("_Doc.json")]
+    assert len(docs_a) > 1
+    assert len(stored_docs) == 2 * len(docs_a)
+
+
+def _zip_names(root: Path) -> list[str]:
+    import zipfile
+
+    out: list[str] = []
+    for z in (root / "output").rglob("*.zip"):
+        with zipfile.ZipFile(z) as zf:
+            out += zf.namelist()
+    return out
 
 
 def test_second_load_is_byte_identical(tmp_path: Path, pg_database_url: str) -> None:

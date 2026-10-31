@@ -24,16 +24,30 @@ PATIENT_IDS["patient_X"] = 900000099
 Layout = Literal["deep", "flat", "loose"]
 
 
-def example_files(example_name: str, pid: int, *, note_names: bool, doc_date: str | None):
-    """Yield (new file name, new bytes) for one example patient rewritten to ``pid``."""
+def example_files(
+    example_name: str,
+    pid: int,
+    *,
+    note_names: bool,
+    doc_date: str | None,
+    note_offset: int = 0,
+):
+    """Yield (new file name, new bytes) for one example patient rewritten to ``pid``.
+
+    With ``note_names`` every Doc gets its own note name and date (numbered from
+    ``note_offset``), so Docs of one patient have different storage keys.
+    """
     src = EXAMPLE_DIR / example_name
+    doc_index = note_offset
     for path in sorted(src.glob("*.json")):
         new_name = path.name.replace(example_name, str(pid))
         data = path.read_bytes().replace(example_name.encode(), str(pid).encode())
         if (note_names or doc_date) and path.name.endswith("_Doc.json"):
             doc = json.loads(data)
             if note_names:
-                doc["name"] = f"{pid}-NOTE-20200115"
+                day = 1 + doc_index % 28
+                doc["name"] = f"{pid}-NOTE{doc_index}-202001{day:02d}"
+                doc_index += 1
             if doc_date:
                 doc["date"] = doc_date
             data = json.dumps(doc, separators=(",", ":")).encode()
@@ -55,6 +69,7 @@ def make_run(
     layout: Layout = "deep",
     decoys: bool = True,
     note_names: bool = False,
+    note_offset: int = 0,
     doc_date: str | None = None,
     table_rows: Sequence[str] | None = None,
 ) -> Path:
@@ -72,7 +87,15 @@ def make_run(
     content_root = root / "output" if layout == "deep" else root
 
     for n, pid in enumerate(wanted, start=1):
-        files = list(example_files(by_id[pid], pid, note_names=note_names, doc_date=doc_date))
+        files = list(
+            example_files(
+                by_id[pid],
+                pid,
+                note_names=note_names,
+                doc_date=doc_date,
+                note_offset=note_offset,
+            )
+        )
         if layout == "loose":
             for fname, data in files:
                 target = root / str(pid) / fname
