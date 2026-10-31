@@ -158,6 +158,11 @@ def source_entry_names(source: Source) -> list[str]:
     return [n for n in names if not n.endswith("/") and not _is_metadata_file(n)]
 
 
+def default_workers(processes: int | None = None) -> int:
+    """Worker count shared by the pre-scan and Stage 1: the flag, else min(cpus, 12)."""
+    return processes if processes and processes > 0 else min(os.cpu_count() or 4, 12)
+
+
 def _scan_one(source: Source) -> tuple[int, list[str]]:
     return source.rank, source_entry_names(source)
 
@@ -419,7 +424,7 @@ def load_sources(
     scan: Prescan | None = None,
 ) -> Stage1Result:
     """Load every JSON source of ``runs`` into ``deepphe.files`` with fixed precedence."""
-    workers = processes if processes and processes > 0 else min(os.cpu_count() or 4, 12)
+    workers = default_workers(processes)
     sources = [s for run in runs for s in run.json_sources]
     roots = {s.rank: str(run.root) for run in runs for s in run.json_sources}
     conn = connect(database_url)

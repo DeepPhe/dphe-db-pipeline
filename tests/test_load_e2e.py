@@ -205,3 +205,19 @@ def test_corrupt_concepts_file_fails_stage3_with_counts_only(
     assert "concept files skipped 1" in message
     assert "9000000" not in caplog.text and "9000000" not in message
     assert "concept files skipped 1" in caplog.text
+
+
+def test_preflight_prescan_uses_the_stage1_default_workers(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int] = []
+    real = load_module.prescan
+
+    def spy(sources, processes=1):
+        seen.append(processes)
+        return real(sources, processes)
+
+    monkeypatch.setattr(load_module, "prescan", spy)
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 0
+    assert seen == [load_module.default_workers(None)]
+    assert seen[0] > 1

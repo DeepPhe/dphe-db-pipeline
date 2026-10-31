@@ -17,7 +17,7 @@ from psycopg import conninfo
 from dphe_db_pipeline.cancer_types import BUILTIN_CANCER_TYPES, CancerType, CancerTypeError
 from dphe_db_pipeline.extractor.extractors.extract_cancers_data import ExtractionError
 from dphe_db_pipeline.extractor.regenerate_data_pipeline import run_regeneration
-from dphe_db_pipeline.loader.stage1 import Stage1Error, load_sources, prescan
+from dphe_db_pipeline.loader.stage1 import Stage1Error, default_workers, load_sources, prescan
 from dphe_db_pipeline.omop import (
     OmopError,
     check_vocabulary,
@@ -218,7 +218,7 @@ def _run(opts: LoadOptions) -> None:
             "The target database already has a deepphe schema; use --resume or a new database."
         )
 
-    scan = prescan(sources, opts.processes or 1)
+    scan = prescan(sources, default_workers(opts.processes))
     work_dir = opts.work_dir or Path.cwd() / "dphe-work" / db_name(opts.db_url)
     check_work_dir(work_dir, len(scan.pid_sources))
     fingerprint = _fingerprint(runs)
