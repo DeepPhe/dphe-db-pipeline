@@ -153,7 +153,24 @@ def check_work_dir(work_dir: Path, patients: int) -> None:
         )
 
 
-def _fingerprint(runs: list[RunSources]) -> dict[str, Any]:
+def _omop_identity(url: str | None, cdm_schema: str | None) -> dict[str, str] | None:
+    """Host, port, database and CDM schema of the OMOP source (never the password)."""
+    if not url:
+        return None
+    p = _params(url)
+    return {
+        "host": str(p.get("host") or p.get("hostaddr") or "localhost"),
+        "port": str(p.get("port") or "5432"),
+        "dbname": str(p.get("dbname") or p.get("user") or ""),
+        "cdm_schema": cdm_schema or "",
+    }
+
+
+def _fingerprint(
+    runs: list[RunSources],
+    types: list[CancerType],
+    omop: dict[str, str] | None,
+) -> dict[str, Any]:
     sources = [s for r in runs for s in r.json_sources]
     total = 0
     for s in sources:
@@ -161,7 +178,13 @@ def _fingerprint(runs: list[RunSources]) -> dict[str, Any]:
             total += s.path.stat().st_size
         else:
             total += sum(p.stat().st_size for p in Path(s.path).rglob("*.json"))
-    return {"runs": [str(r.root.resolve()) for r in runs], "sources": len(sources), "bytes": total}
+    return {
+        "runs": [str(r.root.resolve()) for r in runs],
+        "sources": len(sources),
+        "bytes": total,
+        "cancer_types": [[t.label, list(t.icd10), list(t.icd9)] for t in types],
+        "omop": omop,
+    }
 
 
 def _step(
@@ -221,7 +244,8 @@ def _run(opts: LoadOptions) -> None:
     scan = prescan(sources, default_workers(opts.processes))
     work_dir = opts.work_dir or Path.cwd() / "dphe-work" / db_name(opts.db_url)
     check_work_dir(work_dir, len(scan.pid_sources))
-    fingerprint = _fingerprint(runs)
+    types = opts.cancer_types if opts.cancer_types is not None else list(BUILTIN_CANCER_TYPES)
+    fingerprint = _fingerprint(runs, types, _omop_identity(opts.omop_url, opts.omop_schema))
 
     if has_deepphe:
         _check_resume_fingerprint(opts.db_url, fingerprint)
@@ -238,8 +262,6 @@ def _run(opts: LoadOptions) -> None:
         conn.commit()
         if not has_deepphe:
             record_step(conn, "preflight", "ok", fingerprint)
-
-        types = opts.cancer_types if opts.cancer_types is not None else list(BUILTIN_CANCER_TYPES)
 
         def stage1() -> dict[str, Any]:
             res = load_sources(opts.db_url, runs, opts.processes, scan)

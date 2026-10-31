@@ -221,3 +221,20 @@ def test_preflight_prescan_uses_the_stage1_default_workers(
     assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 0
     assert seen == [load_module.default_workers(None)]
     assert seen[0] > 1
+
+
+def test_resume_with_different_cancer_types_refuses(
+    tmp_path: Path, new_db, omop_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = _runs(tmp_path)
+    real = load_module.run_regeneration
+    monkeypatch.setattr(load_module, "run_regeneration", lambda *a, **k: 1 / 0)
+    args = ("--omop", omop_database_url)
+    assert _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung,Prostate") == 1
+    monkeypatch.setattr(load_module, "run_regeneration", real)
+    assert _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung", "--resume") == 1
+    with connect(new_db()) as conn:
+        statuses = dict(conn.execute("SELECT step, status FROM deepphe.load_state").fetchall())
+    assert statuses["stage3"] == "failed"  # the refused resume changed nothing
+    ok = _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung,Prostate", "--resume")
+    assert ok == 0
