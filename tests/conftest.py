@@ -58,3 +58,21 @@ def pg_database_url() -> str:
     finally:
         conn.close()
     return database_url
+
+
+@pytest.fixture
+def omop_database_url() -> str:
+    """URL of a database ``dphe_test_omop`` holding the synthetic OMOP fixture (schema cdm)."""
+    from pathlib import Path
+
+    params = _conninfo.conninfo_to_dict(_test_database_url())
+    params["dbname"] = "dphe_test_omop"
+    url = _conninfo.make_conninfo(**params)
+    try:
+        _ensure_test_database(url)
+        with psycopg.connect(url, autocommit=True) as conn:
+            sql = (Path(__file__).parent / "resources" / "omop_fixture.sql").read_text()
+            conn.execute(sql)
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"PostgreSQL test database is not available: {exc}")
+    return url
