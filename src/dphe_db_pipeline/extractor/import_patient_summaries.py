@@ -121,7 +121,7 @@ def run_import(database_url: str | None, jsonl_path: Path) -> bool:
         conn.commit()
         return True
     except Exception as exc:
-        logger.error("Failed to import patient summaries: %s", exc, exc_info=True)
+        logger.error("Failed to import patient summaries: %s", type(exc).__name__)
         conn.rollback()
         return False
     finally:

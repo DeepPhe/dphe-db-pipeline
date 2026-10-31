@@ -134,7 +134,7 @@ def main() -> int:
     try:
         parse_all_by_group(args.data_dir)
     except Exception as exc:
-        logger.error("Failed to parse grouped CSVs: %s", exc, exc_info=True)
+        logger.error("Failed to parse grouped CSVs: %s", type(exc).__name__)
         return 1
     return 0
 

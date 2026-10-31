@@ -74,7 +74,7 @@ class DatabaseReader:
             logger.info("Connected to PostgreSQL")
             return True
         except Exception as e:
-            logger.error(f"Failed to connect to database: {e}")
+            logger.error("Failed to connect to database: %s", type(e).__name__)
             return False
 
     def disconnect(self):
@@ -105,7 +105,7 @@ class DatabaseReader:
         cursor = self.conn.cursor()
         query = (
             f"SELECT filename, content, encoding FROM {table_ref('files', DEEPPHE_SCHEMA)} "
-            "WHERE filename LIKE '%_Cancers.json'"
+            "WHERE filename LIKE '%_Cancers.json' ORDER BY filename"
         )
 
         cursor.execute(query)
@@ -146,7 +146,7 @@ class DatabaseReader:
                     success_count += 1
 
                 except Exception as e:
-                    logger.warning(f"Skipped {filename}: {str(e)[:100]}")
+                    logger.warning("Skipped one file: %s", type(e).__name__)
                     error_count += 1
 
             logger.info(f"Chunk {chunk_num} complete: {len(cancer_files)} loaded, {len(rows)-len(cancer_files)} skipped")
@@ -182,7 +182,7 @@ class DatabaseReader:
         query = (
             f"SELECT filename, content, encoding FROM {table_ref('files', DEEPPHE_SCHEMA)} "
             "WHERE filename LIKE '%_Concepts.json' "
-            "AND filename NOT LIKE 'all_concepts_%'"
+            "AND filename NOT LIKE 'all_concepts_%' ORDER BY filename"
         )
 
         cursor.execute(query)
@@ -223,7 +223,7 @@ class DatabaseReader:
                     success_count += 1
 
                 except Exception as e:
-                    logger.warning(f"Skipped {filename}: {str(e)[:100]}")
+                    logger.warning("Skipped one file: %s", type(e).__name__)
                     error_count += 1
 
             logger.info(f"Chunk {chunk_num} complete: {len(concept_files)} loaded, {len(rows)-len(concept_files)} skipped")
@@ -571,7 +571,7 @@ def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue
                 try:
                     cancer_extractor.extract_from_data(cancer_data, patient_id)
                 except Exception as e:
-                    logger.error(f"[CANCER THREAD] ERROR: Failed to extract cancer data for patient {patient_id}: {e}")
+                    logger.error("[CANCER THREAD] ERROR: Failed to extract cancer data for one patient: %s", type(e).__name__)
 
             logger.info("[CANCER THREAD] Cancer chunk extraction complete")
 
@@ -586,7 +586,7 @@ def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue
         cancer_count.put(cancer_file_count)
 
     except Exception as e:
-        logger.error(f"[CANCER THREAD] FATAL ERROR: {e}", exc_info=True)
+        logger.error("[CANCER THREAD] FATAL ERROR: %s", type(e).__name__)
         cancer_count.put(0)
 
 
@@ -623,7 +623,7 @@ def process_concept_data(database_url: str, output_dir: Path, concept_count: que
                 try:
                     concept_extractor.extract_from_data(concept_data, patient_id)
                 except Exception as e:
-                    logger.error(f"[CONCEPT THREAD] ERROR: Failed to extract concept data for patient {patient_id}: {e}")
+                    logger.error("[CONCEPT THREAD] ERROR: Failed to extract concept data for one patient: %s", type(e).__name__)
 
             logger.info("[CONCEPT THREAD] Concept chunk extraction complete")
 
@@ -638,7 +638,7 @@ def process_concept_data(database_url: str, output_dir: Path, concept_count: que
         concept_count.put(concept_file_count)
 
     except Exception as e:
-        logger.error(f"[CONCEPT THREAD] FATAL ERROR: {e}", exc_info=True)
+        logger.error("[CONCEPT THREAD] FATAL ERROR: %s", type(e).__name__)
         concept_count.put(0)
 
 def _count_deepphe_json_outputs(database_url: str | None = None) -> tuple[int, int]:
@@ -774,7 +774,7 @@ def main() -> int:
     try:
         run_extraction(args.database_url, args.output_dir)
     except Exception as e:
-        logger.error(f"FATAL ERROR: {e}", exc_info=True)
+        logger.error("FATAL ERROR: %s", type(e).__name__)
         return 1
     return 0
 

@@ -74,7 +74,7 @@ class DatabaseImporter:
             logger.info("Connected to PostgreSQL")
             return True
         except Exception as e:
-            logger.error(f"Failed to connect to database: {e}")
+            logger.error("Failed to connect to database: %s", type(e).__name__)
             return False
 
     def disconnect(self):
@@ -128,7 +128,7 @@ class DatabaseImporter:
             bitmap = BitMap(sequential_ids)
             return bitmap.serialize()
         except Exception as e:
-            logger.warning(f"Failed to create bitmap: {e}")
+            logger.warning("Failed to create bitmap: %s", type(e).__name__)
             return b""
 
     def _create_patient_id_mapping_table(self) -> bool:
@@ -178,10 +178,10 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to create patient_id_mapping table: {e}")
+            logger.error("Failed to create patient_id_mapping table: %s", type(e).__name__)
             self.conn.rollback()
             return False
-            logger.warning(f"Failed to create bitmap: {e}")
+            logger.warning("Failed to create bitmap: %s", type(e).__name__)
             return b""
 
     @staticmethod
@@ -276,10 +276,10 @@ class DatabaseImporter:
             if not self._table_exists(
                 self.conn, "calculated_patient_data", "lookup"
             ) or not self._table_exists(self.conn, "calculated_dx_data", "lookup"):
-                logger.warning(
-                    "Calculated lookup source tables missing; skipping lookup summary bitmap creation.",
-                )
-                return True
+                logger.warning("Calculated lookup source tables missing; creating them empty.")
+                from dphe_db_pipeline.omop import create_lookup_tables
+
+                create_lookup_tables(self.conn)
 
             if not self.patient_id_map:
                 logger.warning(
@@ -351,7 +351,7 @@ class DatabaseImporter:
             logger.info("  %s: %d row(s)", LOOKUP_SUMMARY_TABLES["cancer"][0], cancer_count)
             return True
         except Exception as e:
-            logger.error(f"Failed to create lookup summary bitmap tables: {e}")
+            logger.error("Failed to create lookup summary bitmap tables: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -387,7 +387,7 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to drop tables: {e}")
+            logger.error("Failed to drop tables: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -410,7 +410,7 @@ class DatabaseImporter:
             logger.info(f"Read {len(data)} rows from {csv_path.name}")
             return data
         except Exception as e:
-            logger.error(f"Failed to read {csv_path.name}: {e}")
+            logger.error("Failed to read %s: %s", csv_path.name, type(e).__name__)
             return []
 
     def create_and_import_concepts(self, csv_path: Path) -> bool:
@@ -483,7 +483,7 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to import concepts data: {e}")
+            logger.error("Failed to import concepts data: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -521,7 +521,7 @@ class DatabaseImporter:
             self.conn.commit()
             return True
         except Exception as e:
-            logger.error(f"Failed to create empty attributes_by_group: {e}")
+            logger.error("Failed to create empty attributes_by_group: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -580,7 +580,7 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to import attributes data: {e}")
+            logger.error("Failed to import attributes data: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -653,7 +653,7 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to import cancers data: {e}")
+            logger.error("Failed to import cancers data: %s", type(e).__name__)
             self.conn.rollback()
             return False
 
@@ -726,7 +726,7 @@ class DatabaseImporter:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to import tumors data: {e}")
+            logger.error("Failed to import tumors data: %s", type(e).__name__)
             self.conn.rollback()
             return False
 

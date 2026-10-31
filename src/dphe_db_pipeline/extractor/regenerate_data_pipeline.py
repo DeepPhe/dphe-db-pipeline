@@ -138,7 +138,7 @@ def main() -> int:
             skip_clean=args.skip_clean,
         )
     except Exception as exc:
-        logger.error("Stage 3 failed: %s", exc, exc_info=True)
+        logger.error("Stage 3 failed: %s", type(exc).__name__)
         return 1
     return 0
 

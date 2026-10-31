@@ -38,6 +38,16 @@ def _build_lookup_summary(
     return lookup
 
 
+def _build_lookup_summary_all(conn: Any, table: str, value_col: str) -> dict[int, str]:
+    """Return {sequential_id: all values, sorted and joined with ', '} for a lookup table."""
+    values: dict[int, set[str]] = {}
+    cur = conn.execute(f"SELECT {value_col}, patient_bitmap FROM {table}")
+    for value, blob in cur:
+        for sid in _deserialize_bitmap(blob):
+            values.setdefault(sid, set()).add(str(value))
+    return {sid: ", ".join(sorted(v)) for sid, v in values.items()}
+
+
 def load_demographics(conn: Any) -> dict[int, dict[str, str | None]]:
     """Build demographics dict keyed by sequential_id."""
     logger.info("Loading lookup summary demographic tables...")
@@ -58,7 +68,7 @@ def load_demographics(conn: Any) -> dict[int, dict[str, str | None]]:
     logger.info("  %s: %d entries", ethnicity_table, len(ethnicity_map))
 
     cancer_table, cancer_column = LOOKUP_SUMMARY_TABLES["cancer"]
-    cancer_map = _build_lookup_summary(conn, cancer_table, cancer_column)
+    cancer_map = _build_lookup_summary_all(conn, cancer_table, cancer_column)
     logger.info("  %s: %d entries", cancer_table, len(cancer_map))
 
     all_sids: set[int] = set()
