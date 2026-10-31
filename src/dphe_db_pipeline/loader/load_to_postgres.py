@@ -7,10 +7,8 @@ Value: file content (as bytes), optionally compressed
 """
 
 import argparse
-import json
 import logging
 import os
-import re
 import sys
 from functools import partial
 from multiprocessing import Pool
@@ -31,86 +29,10 @@ from dphe_db_pipeline.postgres import (
 logger = logging.getLogger(__name__)
 
 
-def _basename(name: str) -> str:
-    """Return just the file's basename, dropping any directory prefix.
-
-    Zip entries always use forward slashes, and directory-walk keys are
-    normalized to forward slashes via as_posix(), so splitting on '/' is
-    correct regardless of the host OS.
-    """
-    return name.rsplit('/', 1)[-1]
-
-
-_DEEPPHE_DOC_ID_RE = re.compile(r'^(?P<patient_id>.+)_\d{14}_D_(?P<document_number>\d+)$')
-_DEEPPHE_DOC_FILENAME_RE = re.compile(
-    r'^(?P<patient_id>.+)_\d{14}_D_(?P<document_number>\d+)_Doc\.json$'
+from dphe_db_pipeline.loader.stage1 import (  # noqa: E402
+    _is_metadata_file,
+    _storage_entry,
 )
-
-
-def _extract_doc_parts(base_name: str, document: dict) -> tuple[str, str]:
-    """Return patient id and document number from a timestamped DeepPhe document."""
-    for candidate in (document.get('id'), base_name.removesuffix('_Doc.json')):
-        match = _DEEPPHE_DOC_ID_RE.match(str(candidate or ''))
-        if match:
-            return match.group('patient_id'), match.group('document_number')
-
-    match = _DEEPPHE_DOC_FILENAME_RE.match(base_name)
-    return (match.group('patient_id'), match.group('document_number')) if match else ('', '')
-
-
-def _storage_entry(name: str, content: bytes) -> str:
-    """Return the storage key for an input file.
-
-    DeepPhe document filenames include a run timestamp, so repeated pipeline
-    runs can otherwise store the same source report many times under different
-    keys. For timestamped ``*_Doc.json`` rows, key by patient plus stable
-    document name while leaving non-document files on their basename.
-    """
-    base = _basename(name)
-    if not base.endswith('_Doc.json'):
-        return base
-
-    try:
-        document = json.loads(content.decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return base
-
-    if not isinstance(document, dict):
-        return base
-
-    patient_id, _document_number = _extract_doc_parts(base, document)
-    document_name = str(document.get('name') or '').strip()
-    if not patient_id or not document_name:
-        return base
-
-    stable_stem = _basename(document_name).removesuffix('.json')
-    if not stable_stem:
-        return base
-
-    if stable_stem.startswith(f'{patient_id}_'):
-        return f'{stable_stem.removesuffix("_Doc")}_Doc.json'
-
-    return f'{patient_id}_{stable_stem.removesuffix("_Doc")}_Doc.json'
-
-# OS/filesystem metadata files that should never be ingested as patient data.
-_IGNORED_BASENAMES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
-
-
-def _is_metadata_file(name: str) -> bool:
-    """True for OS/editor junk files that should be skipped during loading.
-
-    ``name`` may be a full path or zip entry (forward-slash separated).
-    """
-    base = _basename(name)
-    if base in _IGNORED_BASENAMES:
-        return True
-    # macOS AppleDouble resource forks ("._foo.json").
-    if base.startswith("._"):
-        return True
-    # macOS zip resource-fork tree.
-    if name == "__MACOSX" or name.startswith("__MACOSX/") or "/__MACOSX/" in name:
-        return True
-    return False
 
 
 def _ensure_schema(conn):
