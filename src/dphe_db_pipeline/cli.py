@@ -84,7 +84,31 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="Also check the OMOP-derived tables.",
     )
+
+    ph = sub.add_parser(
+        "phenotypes", help="Load DeepPhe summary tables into a new schema of the OMOP database."
+    )
+    ph.add_argument("--omop", required=True, metavar="URL", help="OMOP database URL (writable).")
+    ph.add_argument("--schema", required=True, metavar="NAME", help="New schema (must not exist).")
+    ph.add_argument(
+        "--runs", nargs="+", required=True, type=Path, metavar="DIR", help="Run folders, in order."
+    )
+    ph.add_argument("--omop-schema", metavar="S", help="OMOP CDM schema (detected when omitted).")
     return parser
+
+
+def _cmd_phenotypes(args: argparse.Namespace) -> int:
+    from dphe_db_pipeline.omop import OmopError
+    from dphe_db_pipeline.phenotypes import PhenotypesError, format_result, load_phenotypes
+    from dphe_db_pipeline.runs import RunDiscoveryError
+
+    try:
+        result = load_phenotypes(args.omop, args.schema, list(args.runs), args.omop_schema)
+    except (PhenotypesError, RunDiscoveryError, OmopError) as exc:
+        logging.getLogger(__name__).error("%s", exc)
+        return 1
+    print(format_result(result))
+    return 0
 
 
 def _cmd_load(args: argparse.Namespace) -> int:
@@ -129,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_load(args)
     if args.command == "verify":
         return _cmd_verify(args)
+    if args.command == "phenotypes":
+        return _cmd_phenotypes(args)
     return 2
 
 
