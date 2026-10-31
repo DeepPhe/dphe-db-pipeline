@@ -7,15 +7,14 @@ import pytest
 from psycopg import conninfo as _conninfo
 
 from dphe_db_pipeline.postgres import (
+    APP_SCHEMAS,
     DEFAULT_DATABASE_URL,
     connect,
     get_database_url,
-    reset_application_schemas,
+    quote_ident,
 )
 
-# Tests run against a dedicated database whose name contains "test", so
-# reset_application_schemas' safety guard permits the reset without allow_unsafe
-# and a misconfigured URL pointing at a real database is refused rather than wiped.
+# Tests run against a dedicated database; its loader schemas are dropped before each test.
 TEST_DB_NAME = "dphe_test"
 
 
@@ -54,7 +53,9 @@ def pg_database_url() -> str:
         pytest.skip(f"PostgreSQL test database is not available: {exc}")
 
     try:
-        reset_application_schemas(conn)  # dbname contains "test"; guard passes safely
+        for schema in APP_SCHEMAS:  # only the loader's own schemas, in a test database
+            conn.execute(f"DROP SCHEMA IF EXISTS {quote_ident(schema)} CASCADE")
+        conn.commit()
     finally:
         conn.close()
     return database_url

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dphe-db-pipeline"
-version = "1.0.3"
-description = "Full DeepPhe pipeline: NLP output → OMOP database → extracted concepts"
+version = "2.0.0"
+description = "Load DeepPhe output into a PostgreSQL database for the DeepPhe viz"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -17,12 +17,6 @@ dependencies = [
     "psycopg[binary]>=3.2.0",
     "zstandard>=0.22.0",
     "pyroaring>=0.4.0",
-    "python-dotenv>=1.0.1",
-]
-
-[project.optional-dependencies]
-mysql = [
-    "mysql-connector-python>=9.0.0",
 ]
 
 [project.scripts]
@@ -74,7 +68,6 @@ no_implicit_optional = true
 [[tool.mypy.overrides]]
 module = [
     "lz4.*",
-    "mysql.*",
     "psycopg.*",
 ]
 ignore_missing_imports = true
@@ -85,10 +78,6 @@ module = [
     "dphe_db_pipeline.extractor.import_parsed_data",
     "dphe_db_pipeline.extractor.parsers.*",
     "dphe_db_pipeline.loader.*",
-    "dphe_db_pipeline.omop_importer.db.*",
-    "dphe_db_pipeline.omop_importer.omop_mappers.*",
-    "dphe_db_pipeline.omop_importer.run",
-    "dphe_db_pipeline.omop_importer.source.config_processor",
 ]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
