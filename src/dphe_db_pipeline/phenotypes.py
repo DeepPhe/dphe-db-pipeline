@@ -258,11 +258,12 @@ def load_phenotypes(
             row_id = 0
             col_list = ", ".join(["row_id", "patient_id", *(quote_ident(n) for n in names)])
             sent: Counter[str] = Counter()
+            sent_per_file: Counter[int] = Counter()
             with conn.cursor() as cur:
                 with cur.copy(
                     f"COPY {sch}.patient_result ({col_list}) FROM STDIN"
                 ) as copy:
-                    for tf in files:
+                    for file_no, tf in enumerate(files):
                         for n, line in enumerate(_open_lines(tf.path)):
                             if n == 0:
                                 continue
@@ -271,6 +272,7 @@ def load_phenotypes(
                             copy.write_row([row_id, *fields])
                             prov.append((row_id, fields[0], tf.run, tf.relative, n + 1))
                             sent[tf.run] += 1
+                            sent_per_file[file_no] += 1
             if row_id != total_rows or sum(sent.values()) != total_rows:
                 raise PhenotypesError("Rows sent differ from the data lines read.")
 
@@ -292,7 +294,7 @@ def load_phenotypes(
                         json_rows += 1
             result.json_rows = json_rows
 
-            for tf in files:
+            for file_no, tf in enumerate(files):
                 st = os.stat(tf.path)
                 conn.execute(
                     f"INSERT INTO {sch}.load_source (run, root, file, bytes, mtime, rows_loaded, "
@@ -303,7 +305,7 @@ def load_phenotypes(
                         tf.relative,
                         st.st_size,
                         st.st_mtime,
-                        sent[tf.run],
+                        sent_per_file[file_no],
                         PIPELINE_VERSION,
                     ),
                 )

@@ -125,3 +125,14 @@ def test_doc_count_column_gets_numeric_view(omop: str, tmp_path: Path) -> None:
     with psycopg.connect(omop) as conn:
         row = conn.execute(f"SELECT doc_count FROM {SCHEMA}.patient_summary").fetchone()
     assert row == (7,)
+
+
+def test_rows_loaded_is_recorded_per_file(omop: str, tmp_path: Path) -> None:
+    root = make_run(tmp_path, "run-a", [900000001], table_rows=["900000001|x", "900000001|y"])
+    _bsv(root, "PatientID|Value\n900000001|z\n")
+    load_phenotypes(omop, SCHEMA, [root])
+    with psycopg.connect(omop) as conn:
+        rows = dict(
+            conn.execute(f"SELECT file, rows_loaded FROM {SCHEMA}.load_source").fetchall()
+        )
+    assert sorted(rows.values()) == [1, 2]
