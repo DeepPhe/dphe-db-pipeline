@@ -78,8 +78,9 @@ def import_patient_summaries(conn: Any, jsonl_path: Path) -> int:
 
     compressor = zstd.ZstdCompressor()
     imported_rows = 0
+    skipped_unmapped = 0
     with open(jsonl_path, encoding="utf-8") as jsonl_file:
-        for line_number, line in enumerate(jsonl_file, start=1):
+        for line in jsonl_file:
             if not line.strip():
                 continue
 
@@ -88,11 +89,7 @@ def import_patient_summaries(conn: Any, jsonl_path: Path) -> int:
             sequential_id = patient_id_map.get(patient_id)
 
             if sequential_id is None:
-                logger.warning(
-                    "Skipping line %d: patient_id %r not found in patient_id_mapping",
-                    line_number,
-                    patient_id,
-                )
+                skipped_unmapped += 1
                 continue
 
             compressed_line = compressor.compress(line.encode("utf-8"))
@@ -105,6 +102,11 @@ def import_patient_summaries(conn: Any, jsonl_path: Path) -> int:
             )
             imported_rows += 1
 
+    if skipped_unmapped:
+        logger.warning(
+            "Skipped %d summary line(s) whose patient is not in patient_id_mapping",
+            skipped_unmapped,
+        )
     logger.info("Imported %d row(s) into patient_summaries", imported_rows)
     return imported_rows
 
