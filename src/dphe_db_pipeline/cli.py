@@ -94,7 +94,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--runs", nargs="+", required=True, type=Path, metavar="DIR", help="Run folders, in order."
     )
     ph.add_argument("--omop-schema", metavar="S", help="OMOP CDM schema (detected when omitted).")
+
+    cmp_ = sub.add_parser("compare", help="Compare two loaded databases (counts and digests only).")
+    cmp_.add_argument("--a", required=True, metavar="URL", help="First viz database URL.")
+    cmp_.add_argument("--b", required=True, metavar="URL", help="Second viz database URL.")
     return parser
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    from dphe_db_pipeline.compare import compare, format_report
+
+    report = compare(args.a, args.b)
+    print(format_report(report))
+    return 0 if report.ok else 1
 
 
 def _cmd_phenotypes(args: argparse.Namespace) -> int:
@@ -153,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_load(args)
     if args.command == "verify":
         return _cmd_verify(args)
+    if args.command == "compare":
+        return _cmd_compare(args)
     if args.command == "phenotypes":
         return _cmd_phenotypes(args)
     return 2
