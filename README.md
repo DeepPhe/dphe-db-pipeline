@@ -38,7 +38,7 @@ dphe-pipeline load --db postgresql://user:pw@host/dphe_viz --omop postgresql://u
     --cancer-types Breast,Ovarian,Melanoma --runs /data/run-*
 
 dphe-pipeline verify --db postgresql://user:pw@host/dphe_viz          # re-run the checks
-dphe-pipeline phenotypes --omop postgresql://user:pw@host/OMOP --schema deepphe_phenotypes \
+dphe-pipeline phenotypes --omop postgresql://user:pw@host/OMOP --schema deepphe_bom_v2 \
     --runs /data/run-*                                                # summary tables, new schema
 dphe-pipeline compare --a URL_A --b URL_B                             # counts and digests only
 ```
