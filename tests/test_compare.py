@@ -84,3 +84,20 @@ def test_dropped_mapping_row_is_detected(two_dbs, capsys) -> None:
     code, out = _compare(a, b, capsys)
     assert code == 1
     assert "only in A 1, only in B 0" in out
+
+
+def test_each_table_is_compared_once(two_dbs) -> None:
+    from dphe_db_pipeline.compare import compare
+    from dphe_db_pipeline.verify import LOOKUP_TABLES
+
+    a, b = two_dbs
+    with connect(b, ensure=False) as conn:
+        conn.execute(
+            "DELETE FROM deepphe.lookup_gender_by_group WHERE ctid = "
+            "(SELECT min(ctid) FROM deepphe.lookup_gender_by_group)"
+        )
+        conn.commit()
+    report = compare(a, b)
+    for table in LOOKUP_TABLES:
+        assert sum(1 for line in report.lines if line.startswith(f"{table}:")) == 1
+    assert report.differences == 1

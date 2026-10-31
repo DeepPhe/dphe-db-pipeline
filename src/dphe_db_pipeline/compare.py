@@ -185,7 +185,7 @@ def _compare_bitmaps(
     ta: list[int],
     tb: list[int],
 ) -> None:
-    for table in (*BITMAP_TABLES, *LOOKUP_TABLES):
+    for table in BITMAP_TABLES:  # includes the lookup tables
         in_a, in_b = _has_table(ca, table), _has_table(cb, table)
         if not in_a and not in_b:
             continue
