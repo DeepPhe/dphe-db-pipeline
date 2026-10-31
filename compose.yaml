@@ -13,7 +13,7 @@ services:
       timeout: 5s
       retries: 12
     volumes:
-      - dphe-postgres-data:/var/lib/postgresql
+      - dphe-postgres18-data:/var/lib/postgresql
 
 volumes:
-  dphe-postgres-data:
+  dphe-postgres18-data:

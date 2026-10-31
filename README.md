@@ -22,6 +22,8 @@ docker compose up -d postgres
 uv run dphe-pipeline load --db postgresql://dphe:dphe@localhost:55432/dphe_example --example
 ```
 
+The compose service uses Postgres 18 with a new volume, `dphe-postgres18-data`. The old Postgres 17 volume (`dphe-postgres-data`) is left in place and is never reused; the owner can remove it.
+
 ## Load DeepPhe output
 
 `load` puts one or more DeepPhe runs into a database of its own (never the OMOP database). The
