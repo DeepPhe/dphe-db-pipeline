@@ -175,3 +175,33 @@ def test_resume_on_v1_shaped_database_refuses_and_creates_nothing(
         assert (
             conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'lookup'").fetchone() is None
         )
+
+
+def test_corrupt_concepts_file_fails_stage3_with_counts_only(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real = load_module.load_sources
+
+    def load_then_corrupt(url, *a, **k):
+        result = real(url, *a, **k)
+        with connect(url) as conn:
+            conn.execute(
+                "UPDATE deepphe.files SET content = %s, encoding = 'raw' WHERE filename = "
+                "(SELECT min(filename) FROM deepphe.files WHERE filename LIKE '%%\\_Concepts.json')",
+                (b"{not json",),
+            )
+            conn.commit()
+        return result
+
+    monkeypatch.setattr(load_module, "load_sources", load_then_corrupt)
+    caplog.set_level("INFO")
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
+    with connect(new_db()) as conn:
+        statuses = dict(conn.execute("SELECT step, status FROM deepphe.load_state").fetchall())
+        message = conn.execute(
+            "SELECT detail->>'message' FROM deepphe.load_state WHERE step = 'stage3'"
+        ).fetchone()[0]
+    assert statuses["stage3"] == "failed"
+    assert "concept files skipped 1" in message
+    assert "9000000" not in caplog.text and "9000000" not in message
+    assert "concept files skipped 1" in caplog.text

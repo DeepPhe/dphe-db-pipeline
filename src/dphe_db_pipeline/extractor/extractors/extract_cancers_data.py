@@ -49,6 +49,10 @@ class ConceptInfo(NamedTuple):
     confidence: int
 
 
+class ExtractionError(RuntimeError):
+    """Stage 3 skipped data; the message carries counts only (no ids or file names)."""
+
+
 class DatabaseReader:
     """Read JSON files from the DeepPhe PostgreSQL database."""
 
@@ -61,6 +65,7 @@ class DatabaseReader:
         """
         self.database_url = get_database_url(database_url)
         self.conn: Any | None = None
+        self.skipped_files = 0
 
     def connect(self) -> bool:
         """
@@ -148,6 +153,7 @@ class DatabaseReader:
                 except Exception as e:
                     logger.warning("Skipped one file: %s", type(e).__name__)
                     error_count += 1
+                    self.skipped_files += 1
 
             logger.info(f"Chunk {chunk_num} complete: {len(cancer_files)} loaded, {len(rows)-len(cancer_files)} skipped")
             yield cancer_files
@@ -225,6 +231,7 @@ class DatabaseReader:
                 except Exception as e:
                     logger.warning("Skipped one file: %s", type(e).__name__)
                     error_count += 1
+                    self.skipped_files += 1
 
             logger.info(f"Chunk {chunk_num} complete: {len(concept_files)} loaded, {len(rows)-len(concept_files)} skipped")
             yield concept_files
@@ -539,7 +546,9 @@ class ConceptExtractor:
 
 
 
-def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue.Queue[int]) -> None:
+def process_cancer_data(
+    database_url: str, output_dir: Path, cancer_count: queue.Queue[tuple[int, int, int, int]]
+) -> None:
     """
     Thread function to process cancer data.
 
@@ -548,13 +557,15 @@ def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue
         output_dir: Output directory for CSV files
         cancer_count: Queue to report completion
     """
+    skipped_patients = 0
+    db_reader: DatabaseReader | None = None
     try:
         logger.info("[CANCER THREAD] Starting cancer data extraction...")
         # Create own database connection for this thread
         db_reader = DatabaseReader(database_url)
         if not db_reader.connect():
             logger.error("[CANCER THREAD] FATAL: Failed to connect to database")
-            cancer_count.put(0)
+            cancer_count.put((0, 0, 0, 1))
             return
 
         cancer_extractor = None
@@ -572,6 +583,7 @@ def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue
                     cancer_extractor.extract_from_data(cancer_data, patient_id)
                 except Exception as e:
                     logger.error("[CANCER THREAD] ERROR: Failed to extract cancer data for one patient: %s", type(e).__name__)
+                    skipped_patients += 1
 
             logger.info("[CANCER THREAD] Cancer chunk extraction complete")
 
@@ -583,14 +595,16 @@ def process_cancer_data(database_url: str, output_dir: Path, cancer_count: queue
             logger.warning("[CANCER THREAD] WARNING: No cancer files found in database")
 
         db_reader.disconnect()
-        cancer_count.put(cancer_file_count)
+        cancer_count.put((cancer_file_count, db_reader.skipped_files, skipped_patients, 0))
 
     except Exception as e:
         logger.error("[CANCER THREAD] FATAL ERROR: %s", type(e).__name__)
-        cancer_count.put(0)
+        cancer_count.put((0, db_reader.skipped_files if db_reader else 0, skipped_patients, 1))
 
 
-def process_concept_data(database_url: str, output_dir: Path, concept_count: queue.Queue[int]) -> None:
+def process_concept_data(
+    database_url: str, output_dir: Path, concept_count: queue.Queue[tuple[int, int, int, int]]
+) -> None:
     """
     Thread function to process concept data.
 
@@ -599,13 +613,15 @@ def process_concept_data(database_url: str, output_dir: Path, concept_count: que
         output_dir: Output directory for CSV files
         concept_count: Queue to report completion
     """
+    skipped_patients = 0
+    db_reader: DatabaseReader | None = None
     try:
         logger.info("[CONCEPT THREAD] Starting concept data extraction...")
         # Create own database connection for this thread
         db_reader = DatabaseReader(database_url)
         if not db_reader.connect():
             logger.error("[CONCEPT THREAD] FATAL: Failed to connect to database")
-            concept_count.put(0)
+            concept_count.put((0, 0, 0, 1))
             return
 
         concept_extractor = None
@@ -624,6 +640,7 @@ def process_concept_data(database_url: str, output_dir: Path, concept_count: que
                     concept_extractor.extract_from_data(concept_data, patient_id)
                 except Exception as e:
                     logger.error("[CONCEPT THREAD] ERROR: Failed to extract concept data for one patient: %s", type(e).__name__)
+                    skipped_patients += 1
 
             logger.info("[CONCEPT THREAD] Concept chunk extraction complete")
 
@@ -635,11 +652,11 @@ def process_concept_data(database_url: str, output_dir: Path, concept_count: que
             logger.warning("[CONCEPT THREAD] WARNING: No concept files found in database")
 
         db_reader.disconnect()
-        concept_count.put(concept_file_count)
+        concept_count.put((concept_file_count, db_reader.skipped_files, skipped_patients, 0))
 
     except Exception as e:
         logger.error("[CONCEPT THREAD] FATAL ERROR: %s", type(e).__name__)
-        concept_count.put(0)
+        concept_count.put((0, db_reader.skipped_files if db_reader else 0, skipped_patients, 1))
 
 def _count_deepphe_json_outputs(database_url: str | None = None) -> tuple[int, int]:
     """Return counts for cancer and concept JSON outputs in the loaded files table."""
@@ -685,8 +702,8 @@ def run_extraction(database_url: str | None, output_dir: Path) -> tuple[int, int
     logger.info("Processing mode: 2 parallel threads (cancer + concepts)")
     logger.info("="*80)
 
-    cancer_count: queue.Queue[int] = queue.Queue()
-    concept_count: queue.Queue[int] = queue.Queue()
+    cancer_count: queue.Queue[tuple[int, int, int, int]] = queue.Queue()
+    concept_count: queue.Queue[tuple[int, int, int, int]] = queue.Queue()
 
     logger.info("\n" + "="*80)
     logger.info("STARTING PARALLEL PROCESSING THREADS")
@@ -721,8 +738,17 @@ def run_extraction(database_url: str | None, output_dir: Path) -> tuple[int, int
     concept_thread.join()
     logger.info("[MAIN] Concept thread completed")
 
-    cancer_file_count = cancer_count.get()
-    concept_file_count = concept_count.get()
+    cancer_file_count, c_files, c_patients, c_failed = cancer_count.get()
+    concept_file_count, k_files, k_patients, k_failed = concept_count.get()
+
+    if c_files or c_patients or c_failed or k_files or k_patients or k_failed:
+        raise ExtractionError(
+            "Stage 3 extraction skipped data: "
+            f"cancer files skipped {c_files}, cancer patients skipped {c_patients}, "
+            f"cancer thread failures {c_failed}; "
+            f"concept files skipped {k_files}, concept patients skipped {k_patients}, "
+            f"concept thread failures {k_failed}."
+        )
 
     if cancer_file_count == 0 or concept_file_count == 0:
         raise RuntimeError(

@@ -15,6 +15,7 @@ import psycopg
 from psycopg import conninfo
 
 from dphe_db_pipeline.cancer_types import BUILTIN_CANCER_TYPES, CancerType, CancerTypeError
+from dphe_db_pipeline.extractor.extractors.extract_cancers_data import ExtractionError
 from dphe_db_pipeline.extractor.regenerate_data_pipeline import run_regeneration
 from dphe_db_pipeline.loader.stage1 import Stage1Error, load_sources, prescan
 from dphe_db_pipeline.omop import (
@@ -178,7 +179,10 @@ def _step(
         detail = fn()
     except Exception as exc:
         conn.rollback()
-        record_step(conn, name, "failed", {"error": type(exc).__name__})
+        failure = {"error": type(exc).__name__}
+        if isinstance(exc, ExtractionError):
+            failure["message"] = str(exc)
+        record_step(conn, name, "failed", failure)
         raise
     record_step(conn, name, "ok", detail)
 
@@ -273,7 +277,14 @@ def run_load(opts: LoadOptions) -> int:
     logger.info("Target: %s", mask_database_url(opts.db_url))
     try:
         _run(opts)
-    except (LoadError, OmopError, Stage1Error, RunDiscoveryError, CancerTypeError) as exc:
+    except (
+        LoadError,
+        OmopError,
+        Stage1Error,
+        RunDiscoveryError,
+        CancerTypeError,
+        ExtractionError,
+    ) as exc:
         logger.error("%s", exc)
         return 1
     except Exception as exc:
