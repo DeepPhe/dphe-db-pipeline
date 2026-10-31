@@ -152,7 +152,7 @@ def source_entry_names(source: Source) -> list[str]:
         names = []
         for dirpath, dirnames, filenames in os.walk(source.path):
             dirnames[:] = sorted(d for d in dirnames if ".attempt_" not in d)
-            for fname in sorted(filenames):
+            for fname in sorted(f for f in filenames if f.endswith(".json")):
                 rel = os.path.relpath(os.path.join(dirpath, fname), source.path)
                 names.append(rel.replace(os.sep, "/"))
     return [n for n in names if not n.endswith("/") and not _is_metadata_file(n)]

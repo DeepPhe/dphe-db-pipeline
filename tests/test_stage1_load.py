@@ -229,3 +229,14 @@ def test_audit_row_comes_from_the_last_duplicate_in_one_zip(
     _load(pg_database_url, [root])
     with connect(pg_database_url) as conn:
         assert conn.execute("SELECT count(*) FROM deepphe.doc_date_fix").fetchone()[0] == 0
+
+
+def test_loose_source_loads_only_json_files(tmp_path: Path, pg_database_url: str) -> None:
+    root = make_run(tmp_path, "l", [P1], layout="loose", decoys=False)
+    (root / str(P1) / "DeepPhe_Table_x.bsv").write_text("PatientID|Value\n1|a\n")
+    (root / "run.log").write_text("log line\n")
+    result = _load(pg_database_url, [root])
+    names = set(_files(pg_database_url))
+    assert names and all(n.endswith(".json") for n in names)
+    assert not any(n.endswith((".bsv", ".log")) for n in names)
+    assert result.errors == 0
