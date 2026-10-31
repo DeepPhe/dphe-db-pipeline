@@ -18,6 +18,15 @@ from dphe_db_pipeline.postgres import (
 TEST_DB_NAME = "dphe_test"
 
 
+def require_test_database(url: str) -> None:
+    """Refuse to run destructive test setup against a database whose name lacks "test"."""
+    name = str(_conninfo.conninfo_to_dict(url).get("dbname") or "")
+    if "test" not in name.lower():
+        raise RuntimeError(
+            "Refusing to use a database whose name does not contain 'test' for tests."
+        )
+
+
 def _test_database_url() -> str:
     """Return the dedicated test database URL (never the persistent app database)."""
     explicit = os.getenv("DPHE_TEST_DATABASE_URL")
@@ -46,6 +55,7 @@ def _ensure_test_database(url: str) -> None:
 def pg_database_url() -> str:
     """Return a clean, dedicated PostgreSQL *test* database URL for one test."""
     database_url = _test_database_url()
+    require_test_database(database_url)
     try:
         _ensure_test_database(database_url)
         conn = connect(database_url)
@@ -69,6 +79,8 @@ def omop_database_url() -> str:
     params = _conninfo.conninfo_to_dict(_test_database_url())
     params["dbname"] = "dphe_test_omop"
     url = _conninfo.make_conninfo(**params)
+    require_test_database(_test_database_url())
+    require_test_database(url)
     try:
         _ensure_test_database(url)
         with psycopg.connect(url, autocommit=True) as conn:
