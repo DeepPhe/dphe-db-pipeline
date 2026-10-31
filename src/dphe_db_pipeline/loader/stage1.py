@@ -8,8 +8,9 @@ import logging
 import os
 import re
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
-from multiprocessing import Pool
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -164,8 +165,11 @@ def _scan_one(source: Source) -> tuple[int, list[str]]:
 def prescan(sources: list[Source], processes: int = 1) -> Prescan:
     """Read name lists only, in parallel, and index patients and keys by source rank."""
     if processes > 1 and len(sources) > 1:
-        with Pool(processes) as pool:
-            results = pool.map(_scan_one, sources, chunksize=1)
+        try:
+            with ProcessPoolExecutor(processes) as pool:
+                results = list(pool.map(_scan_one, sources))
+        except BrokenProcessPool as exc:
+            raise Stage1Error(WORKER_DIED_MESSAGE) from exc
     else:
         results = [_scan_one(s) for s in sources]
 
@@ -195,6 +199,12 @@ MIN_COMPRESS_BYTES = 512
 
 class Stage1Error(RuntimeError):
     """Stage 1 failed; the message never contains entry names."""
+
+
+WORKER_DIED_MESSAGE = (
+    "A Stage 1 worker process died unexpectedly (it was probably killed for using too much "
+    "memory); try fewer --processes."
+)
 
 
 @dataclass
@@ -435,8 +445,13 @@ def load_sources(
 
         jobs = [(s, roots[s.rank], "") for s in sources]
         if workers > 1 and len(jobs) > 1:
-            with Pool(workers, _init_worker, (database_url, pids, keys)) as pool:
-                outcomes = list(pool.imap_unordered(_process_source, jobs, chunksize=1))
+            try:
+                with ProcessPoolExecutor(
+                    workers, initializer=_init_worker, initargs=(database_url, pids, keys)
+                ) as pool:
+                    outcomes = list(pool.map(_process_source, jobs))
+            except BrokenProcessPool as exc:
+                raise Stage1Error(WORKER_DIED_MESSAGE) from exc
         else:
             _init_worker(database_url, pids, keys)
             outcomes = [_process_source(j) for j in jobs]
