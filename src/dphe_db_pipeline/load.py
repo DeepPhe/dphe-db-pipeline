@@ -243,7 +243,7 @@ def _run(opts: LoadOptions) -> None:
     finally:
         conn.close()
 
-    report = verify(opts.db_url, expect_omop=opts.omop_url is not None)
+    report = verify(opts.db_url, expect_omop=opts.omop_url is not None, record=True)
     print(format_report(report))
     if not report.ok:
         raise LoadError("Verification failed.")

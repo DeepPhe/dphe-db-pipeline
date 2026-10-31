@@ -33,7 +33,7 @@ def _sql(url: str, *statements: str) -> None:
 
 
 def test_clean_load_passes_and_records_state(loaded: str) -> None:
-    report = verify(loaded, expect_omop=True)
+    report = verify(loaded, expect_omop=True, record=True)
     assert report.ok, report.failures
     assert report.counts["patients"] == 3
     assert set(report.counts["patients_per_cancer_type"]) == {
@@ -89,7 +89,7 @@ TAMPERINGS: dict[str, tuple[list[str], str]] = {
 def test_each_failure_condition_is_detected(loaded: str, case: str) -> None:
     statements, expected = TAMPERINGS[case]
     _sql(loaded, *statements)
-    report = verify(loaded, expect_omop=True)
+    report = verify(loaded, expect_omop=True, record=True)
     assert not report.ok
     assert any(expected in f for f in report.failures), report.failures
     with connect(loaded) as conn:
@@ -100,3 +100,22 @@ def test_omop_expected_but_no_demographics_fails(loaded: str) -> None:
     _sql(loaded, "DELETE FROM deepphe.lookup_gender_by_group")
     report = verify(loaded, expect_omop=True)
     assert any("demographic lookup tables are empty" in f for f in report.failures)
+
+
+def test_verify_is_read_only_and_creates_nothing(loaded: str) -> None:
+    def tables() -> set[tuple[str, str]]:
+        with connect(loaded) as conn:
+            return {
+                (r[0], r[1])
+                for r in conn.execute(
+                    "SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n "
+                    "ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') "
+                    "AND n.nspname NOT IN ('pg_catalog', 'information_schema')"
+                )
+            }
+
+    _sql(loaded, "DROP TABLE IF EXISTS deepphe.load_state")
+    before = tables()
+    verify(loaded, expect_omop=True)
+    assert tables() == before
+    assert ("deepphe", "load_state") not in before

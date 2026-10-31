@@ -13,7 +13,7 @@ from dphe_db_pipeline import docdates
 from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLES
 from dphe_db_pipeline.extractor.stored_content import decode_stored_content
 from dphe_db_pipeline.loader.stage1 import patient_id_of
-from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, connect
+from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, configure_connection, connect
 from dphe_db_pipeline.state import record_step
 
 LOOKUP_TABLES = tuple(t for t, _ in LOOKUP_SUMMARY_TABLES.values())
@@ -148,11 +148,19 @@ def verify(
     database_url: str,
     *,
     expect_omop: bool = False,
-    record: bool = True,
+    record: bool = False,
 ) -> VerifyReport:
-    """Run all checks against ``database_url``; never prints a patient id or file name."""
+    """Run all checks against ``database_url``; never prints a patient id or file name.
+
+    The connection is read-only unless ``record`` is True (only ``load`` records).
+    """
     report = VerifyReport()
-    conn = connect(database_url, ensure=False)
+    if record:
+        conn = connect(database_url, ensure=False)
+    else:
+        conn = psycopg.connect(database_url)
+        conn.read_only = True
+        configure_connection(conn, ensure=False)
     try:
         for table in API_TABLES:
             if _table_exists(conn, DEEPPHE_SCHEMA, table):
