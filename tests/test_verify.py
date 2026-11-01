@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -32,10 +33,26 @@ def _sql(url: str, *statements: str) -> None:
         conn.commit()
 
 
-def test_clean_load_passes_and_records_state(loaded: str) -> None:
+def _fixture_doc_count(root: Path) -> int:
+    total = 0
+    for run in discover([root]):
+        for source in run.json_sources:
+            with zipfile.ZipFile(source.path) as zf:
+                total += sum(1 for n in zf.namelist() if n.endswith("_Doc.json"))
+    return total
+
+
+def test_clean_load_passes_and_records_state(loaded: str, tmp_path: Path) -> None:
     report = verify(loaded, expect_omop=True, record=True)
     assert report.ok, report.failures
     assert report.counts["patients"] == 3
+    kinds = report.counts["files_by_kind"]
+    expected_docs = _fixture_doc_count(tmp_path / "r")
+    assert expected_docs > 0
+    assert kinds["doc"] == expected_docs
+    assert kinds["cancers"] == 3
+    assert kinds["concepts"] == 3
+    assert report.counts["doc_date_sample_checked"] > 0
     assert set(report.counts["patients_per_cancer_type"]) == {
         "Lung",
         "Prostate",
