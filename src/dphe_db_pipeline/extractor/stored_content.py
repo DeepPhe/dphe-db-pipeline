@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 from typing import Any, cast
 
 zstd: Any
@@ -13,16 +14,19 @@ except ImportError:
     zstd = None
 
 
-def decode_stored_content(content: Any, encoding: str) -> str:
-    """Return text content from a raw or compressed database blob value."""
+def stored_content_bytes(content: Any, encoding: str) -> bytes:
+    """Return the original bytes of a stored blob; only decompresses, never decodes.
+
+    Raises LookupError for an unknown encoding name.
+    """
     if isinstance(content, str):
-        return content
+        return content.encode("utf-8")
     if isinstance(content, memoryview):
         content = content.tobytes()
     if isinstance(content, bytearray):
         content = bytes(content)
     if not isinstance(content, bytes):
-        return str(content)
+        return str(content).encode("utf-8")
 
     normalized_encoding = (encoding or "").lower()
     if normalized_encoding == "zstd":
@@ -32,14 +36,18 @@ def decode_stored_content(content: Any, encoding: str) -> str:
                 "Install with: pip install zstandard"
             )
         decompressor = zstd.ZstdDecompressor()
-        decompressed = cast(bytes, decompressor.decompress(content))
-        return decompressed.decode("utf-8")
+        return cast(bytes, decompressor.decompress(content))
 
-    if normalized_encoding == "raw":
-        return content.decode("utf-8", errors="replace")
+    if normalized_encoding not in ("raw", "none"):
+        codecs.lookup(normalized_encoding)
+    return content
 
-    codec = encoding if normalized_encoding != "none" else "utf-8"
-    try:
-        return content.decode(codec)
-    except (LookupError, UnicodeDecodeError):
-        return content.decode("utf-8", errors="replace")
+
+def decode_stored_content(content: Any, encoding: str) -> str:
+    """Return text content from a raw or compressed database blob value.
+
+    Strict: invalid UTF-8 raises UnicodeDecodeError, an unknown encoding raises LookupError.
+    """
+    if isinstance(content, str):
+        return content
+    return stored_content_bytes(content, encoding).decode("utf-8")

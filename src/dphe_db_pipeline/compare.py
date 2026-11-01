@@ -18,7 +18,7 @@ from typing import Any
 import psycopg
 from pyroaring import BitMap
 
-from dphe_db_pipeline.extractor.stored_content import decode_stored_content
+from dphe_db_pipeline.extractor.stored_content import decode_stored_content, stored_content_bytes
 from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, connect
 from dphe_db_pipeline.verify import BITMAP_TABLES, LOOKUP_TABLES
 
@@ -83,8 +83,8 @@ def _stream_files(conn: psycopg.Connection, name: str) -> Iterator[tuple[str, tu
             'ORDER BY filename COLLATE "C"'
         )
         for filename, content, encoding in cur:
-            text = decode_stored_content(bytes(content), encoding)
-            yield filename, (hashlib.sha256(text.encode("utf-8")).hexdigest(),)
+            data = stored_content_bytes(bytes(content), encoding)
+            yield filename, (hashlib.sha256(data).hexdigest(),)
 
 
 def _stream_audit(conn: psycopg.Connection, name: str) -> Iterator[tuple[str, tuple[Any, Any]]]:

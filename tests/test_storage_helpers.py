@@ -1,5 +1,7 @@
 """Tests for Stage 1 storage helper behavior."""
 
+import pytest
+
 from dphe_db_pipeline.extractor.stored_content import decode_stored_content
 from dphe_db_pipeline.loader.compression import build_compressor, maybe_compress
 
@@ -22,5 +24,6 @@ def test_zstd_round_trip_decodes_stored_content() -> None:
     assert decode_stored_content(stored, encoding) == payload.decode("utf-8")
 
 
-def test_raw_bytes_decode_with_replacement() -> None:
-    assert decode_stored_content(b"ok\xff", "raw") == "ok\ufffd"
+def test_raw_invalid_utf8_raises_instead_of_replacing() -> None:
+    with pytest.raises(UnicodeDecodeError):
+        decode_stored_content(b"ok\xff", "raw")

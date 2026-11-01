@@ -125,11 +125,12 @@ def _check_doc_dates(conn: psycopg.Connection, doc_count: int, report: VerifyRep
         f"SELECT filename, content, encoding FROM {DEEPPHE_SCHEMA}.files "
         f"TABLESAMPLE SYSTEM ({pct:.6f}) WHERE filename LIKE '%%\\_Doc.json' LIMIT {DATE_SAMPLE}"
     ).fetchall()
-    checked = wrong = 0
+    checked = wrong = undecodable = 0
     for name, content, encoding in rows:
         try:
             doc = json.loads(decode_stored_content(bytes(content), encoding))
         except Exception:
+            undecodable += 1
             continue
         if not isinstance(doc, dict):
             continue
@@ -141,6 +142,9 @@ def _check_doc_dates(conn: psycopg.Connection, doc_count: int, report: VerifyRep
             wrong += 1
     report.counts["doc_date_sample_checked"] = checked
     report.counts["doc_date_sample_wrong"] = wrong
+    report.counts["doc_date_sample_undecodable"] = undecodable
+    if undecodable:
+        report.failures.append(f"{undecodable} sampled Docs could not be decoded")
     if wrong:
         report.failures.append(f"{wrong} of {checked} sampled Docs have a date != the derived date")
 

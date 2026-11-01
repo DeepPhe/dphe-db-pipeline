@@ -82,6 +82,13 @@ TAMPERINGS: dict[str, tuple[list[str], str]] = {
         ],
         "sampled Docs",
     ),
+    "doc_undecodable": (
+        [
+            "UPDATE deepphe.files SET content = decode('fffe', 'hex'), encoding = 'raw' "
+            "WHERE filename LIKE '%\\_Doc.json'"
+        ],
+        "could not be decoded",
+    ),
 }
 
 
