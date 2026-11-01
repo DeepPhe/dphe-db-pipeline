@@ -19,7 +19,7 @@ import psycopg
 from pyroaring import BitMap
 
 from dphe_db_pipeline.extractor.stored_content import decode_stored_content, stored_content_bytes
-from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, connect
+from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, configure_connection
 from dphe_db_pipeline.verify import BITMAP_TABLES, LOOKUP_TABLES
 
 logger = logging.getLogger(__name__)
@@ -242,9 +242,16 @@ def _summaries(conn: psycopg.Connection, mapping: dict[int, str]) -> dict[str, s
     return out
 
 
+def _open_read_only(url: str) -> psycopg.Connection:
+    conn = psycopg.connect(url)
+    conn.read_only = True
+    configure_connection(conn, ensure=False)
+    return conn
+
+
 def compare(url_a: str, url_b: str) -> CompareReport:
     report = CompareReport()
-    with connect(url_a, ensure=False) as ca, connect(url_b, ensure=False) as cb:
+    with _open_read_only(url_a) as ca, _open_read_only(url_b) as cb:
         _compare_streams(
             report, "files", _stream_files(ca, "cmp_a_files"), _stream_files(cb, "cmp_b_files"), True
         )

@@ -101,3 +101,20 @@ def test_each_table_is_compared_once(two_dbs) -> None:
     for table in LOOKUP_TABLES:
         assert sum(1 for line in report.lines if line.startswith(f"{table}:")) == 1
     assert report.differences == 1
+
+
+def test_compare_opens_both_databases_read_only(two_dbs, capsys, monkeypatch) -> None:
+    from dphe_db_pipeline import compare as compare_module
+
+    a, b = two_dbs
+    seen: list[str] = []
+    real_mapping = compare_module._mapping
+
+    def spy(conn):
+        seen.append(conn.execute("SHOW transaction_read_only").fetchone()[0])
+        return real_mapping(conn)
+
+    monkeypatch.setattr(compare_module, "_mapping", spy)
+    code, out = _compare(a, b, capsys)
+    assert code == 0, out
+    assert seen == ["on", "on"]
