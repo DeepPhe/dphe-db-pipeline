@@ -133,6 +133,7 @@ def _check_doc_dates(conn: psycopg.Connection, doc_count: int, report: VerifyRep
             undecodable += 1
             continue
         if not isinstance(doc, dict):
+            undecodable += 1
             continue
         day = docdates.derive(doc, name)
         if day is None:
@@ -292,6 +293,8 @@ def _check_stage1(conn: psycopg.Connection, report: VerifyReport) -> None:
     report.counts["conflicts_differing_content"] = differing
     if errors or entries - errors != files_rows + superseded:
         report.failures.append("Stage 1 accounting is off")
+    if undecodable:
+        report.failures.append(f"{undecodable} Docs could not be decoded at load")
     if underivable:
         report.warnings.append(f"{underivable} Doc dates could not be derived")
     if differing:

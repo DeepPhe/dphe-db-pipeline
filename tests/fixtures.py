@@ -121,3 +121,17 @@ def make_run(
             _write_zip(root / "smoke" / "output" / "1_000" / "json_000000001.json.zip", decoy_files)
             _write_zip(root / "smoke" / "fake_notes.zip", [("note.txt", b"note text")])
     return root
+
+
+def corrupt_one_doc(run_root: Path, data: bytes = b"\xff\xfe not utf-8") -> None:
+    """Replace the bytes of the first ``*_Doc.json`` entry of the run's first zip."""
+    zip_path = sorted((run_root / "output").rglob("json_*.zip"))[0]
+    with zipfile.ZipFile(zip_path) as zf:
+        entries = [(i, zf.read(i)) for i in zf.infolist()]
+    done = False
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as out:
+        for info, raw in entries:
+            if not done and info.filename.endswith("_Doc.json"):
+                raw, done = data, True
+            out.writestr(info.filename, raw)
+    assert done

@@ -12,7 +12,7 @@ from dphe_db_pipeline.cli import main
 from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
 from dphe_db_pipeline.postgres import connect
 from dphe_db_pipeline.verify import API_TABLES
-from tests.fixtures import make_run
+from tests.fixtures import corrupt_one_doc, make_run
 from tests.test_extractor_stage3 import _snapshot
 
 P1, P2, P3 = 900000001, 900000002, 900000003
@@ -326,3 +326,21 @@ def test_summary_input_failure_fails_stage3(
     monkeypatch.setattr(gps, target, broken)
     assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
     assert _stage3_status(new_db()) == "failed"
+
+
+def test_load_with_undecodable_doc_exits_1_and_stores_everything(
+    tmp_path: Path, new_db, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_run(tmp_path, "a", [P1])
+    clean = make_run(tmp_path, "c", [P1])
+    corrupt_one_doc(root)
+    assert _load(new_db(0), [clean], tmp_path / "w0") == 0
+    capsys.readouterr()
+    assert _load(new_db(1), [root], tmp_path / "w1") == 1
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert "1 Docs could not be decoded at load" in text
+    assert "9000000" not in text and ".json" not in text
+    with connect(new_db(0)) as a, connect(new_db(1)) as b:
+        count = "SELECT count(*) FROM deepphe.files"
+        assert a.execute(count).fetchone()[0] == b.execute(count).fetchone()[0]

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from dphe_db_pipeline import verify as verify_module
 from dphe_db_pipeline.extractor.regenerate_data_pipeline import run_regeneration
 from dphe_db_pipeline.loader.stage1 import load_sources
 from dphe_db_pipeline.omop import load_demographics
@@ -12,7 +13,7 @@ from dphe_db_pipeline.postgres import connect
 from dphe_db_pipeline.runs import discover
 from dphe_db_pipeline.state import step_status
 from dphe_db_pipeline.verify import format_report, verify
-from tests.fixtures import make_run
+from tests.fixtures import corrupt_one_doc, make_run
 
 
 @pytest.fixture
@@ -143,3 +144,20 @@ def test_verify_is_read_only_and_creates_nothing(loaded: str) -> None:
     verify(loaded, expect_omop=True)
     assert tables() == before
     assert ("deepphe", "load_state") not in before
+
+
+@pytest.mark.parametrize("bad", [b"\xff\xfe not utf-8", b"[1, 2]"])
+def test_undecodable_doc_at_load_fails_without_the_sample(
+    tmp_path: Path,
+    pg_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    bad: bytes,
+) -> None:
+    root = make_run(tmp_path, "r", [900000001], note_names=True, doc_date="202601010101")
+    corrupt_one_doc(root, bad)
+    load_sources(pg_database_url, discover([root]), 1)
+    monkeypatch.setattr(verify_module, "_check_doc_dates", lambda *a, **k: None)
+    report = verify(pg_database_url)
+    assert report.counts["doc_dates"]["undecodable"] == 1
+    assert "1 Docs could not be decoded at load" in report.failures
+    assert "9000000" not in format_report(report)
