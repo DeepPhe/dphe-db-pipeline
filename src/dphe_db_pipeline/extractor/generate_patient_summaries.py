@@ -68,7 +68,7 @@ def _table_exists(conn: Any, table: str) -> bool:
 def _try_load_demographics(
     conn: Any,
 ) -> dict[int, dict[str, str | None]]:
-    """Load demographics, returning empty dict if tables are absent."""
+    """Load demographics; empty dict if tables are absent, errors propagate."""
     required = list(LOOKUP_SUMMARY_TABLE_NAMES)
     missing = [t for t in required if not _table_exists(conn, t)]
     if missing:
@@ -80,8 +80,8 @@ def _try_load_demographics(
     try:
         return load_demographics(conn)
     except Exception as exc:
-        logger.warning("Failed to load demographics: %s", exc)
-        return {}
+        logger.error("Failed to load demographics: %s", type(exc).__name__)
+        raise
 
 
 def _try_preload(
@@ -89,15 +89,15 @@ def _try_preload(
     table: str,
     loader: Callable[[Any], list[IndexedRow]],
 ) -> list[IndexedRow]:
-    """Preload a bitmap index table, returning empty list if absent."""
+    """Preload a bitmap index table; empty list if absent, errors propagate."""
     if not _table_exists(conn, table):
         logger.warning("Table '%s' not found -- skipping.", table)
         return []
     try:
         return loader(conn)
     except Exception as exc:
-        logger.warning("Failed to preload %s: %s", table, exc)
-        return []
+        logger.error("Failed to preload %s: %s", table, type(exc).__name__)
+        raise
 
 
 # ---------------------------------------------------------------------------

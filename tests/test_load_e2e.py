@@ -287,3 +287,17 @@ def test_unreadable_attributes_csv_fails_stage3_instead_of_empty_table(
         assert (
             conn.execute("SELECT to_regclass('deepphe.attributes_by_group')").fetchone()[0] is None
         )
+
+
+@pytest.mark.parametrize("target", ["preload_concepts", "load_demographics"])
+def test_summary_input_failure_fails_stage3(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    from dphe_db_pipeline.extractor import generate_patient_summaries as gps
+
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(gps, target, broken)
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
+    assert _stage3_status(new_db()) == "failed"
