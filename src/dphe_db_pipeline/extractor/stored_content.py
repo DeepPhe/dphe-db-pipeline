@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import codecs
 from typing import Any, cast
 
 zstd: Any
@@ -17,7 +16,7 @@ except ImportError:
 def stored_content_bytes(content: Any, encoding: str) -> bytes:
     """Return the original bytes of a stored blob; only decompresses, never decodes.
 
-    Raises LookupError for an unknown encoding name.
+    Accepts only raw, none and zstd; raises LookupError for any other encoding name.
     """
     if isinstance(content, str):
         return content.encode("utf-8")
@@ -39,7 +38,7 @@ def stored_content_bytes(content: Any, encoding: str) -> bytes:
         return cast(bytes, decompressor.decompress(content))
 
     if normalized_encoding not in ("raw", "none"):
-        codecs.lookup(normalized_encoding)
+        raise LookupError(f"unknown stored content encoding: {encoding!r}")
     return content
 
 
