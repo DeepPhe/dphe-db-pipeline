@@ -125,10 +125,16 @@ def _check_resume_fingerprint(url: str, fingerprint: dict[str, Any]) -> None:
             row = conn.execute(
                 "SELECT detail FROM deepphe.load_state WHERE step = 'preflight'"
             ).fetchone()
-    if row is None or row[0] != fingerprint:
+    if row is None:
+        raise LoadError("--resume: the target has no load state to resume.")
+    stored = row[0] if isinstance(row[0], dict) else {}
+    differing = sorted(
+        k for k in set(stored) | set(fingerprint) if stored.get(k) != fingerprint.get(k)
+    )
+    if differing or row[0] != fingerprint:
         raise LoadError(
-            "--resume: the target is not a resumable load of these inputs "
-            "(no load state, or fingerprint mismatch)."
+            "--resume: the inputs differ from the interrupted load in: "
+            f"{', '.join(differing) or 'unknown'}."
         )
 
 

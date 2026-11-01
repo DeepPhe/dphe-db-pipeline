@@ -31,6 +31,8 @@ database is created if it is missing; an existing empty one is accepted; one tha
 `deepphe` schema or looks like OMOP is refused. The order of `--runs` is the precedence: a later run
 wins for a file found in more than one.
 
+`--resume` continues an interrupted load of the same inputs; it must be given the same `--omop` URL, with the host spelled the same way (`localhost` and `127.0.0.1` count as different).
+
 ```bash
 # DeepPhe output only
 dphe-pipeline load --db postgresql://user:pw@host/dphe_viz --runs /data/run-1 /data/run-2

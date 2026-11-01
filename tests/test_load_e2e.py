@@ -238,6 +238,31 @@ def test_resume_with_different_cancer_types_refuses(
     assert ok == 0
 
 
+def test_resume_refusal_names_only_the_differing_key(
+    tmp_path: Path,
+    new_db,
+    omop_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runs = _runs(tmp_path)
+    monkeypatch.setattr(load_module, "run_regeneration", lambda *a, **k: 1 / 0)
+    args = ("--omop", omop_database_url)
+    assert _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung,Prostate") == 1
+    caplog.clear()
+    assert _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung", "--resume") == 1
+    text = " ".join(r.getMessage() for r in caplog.records if "--resume" in r.getMessage())
+    assert "differ from the interrupted load in: cancer_types." in text
+    for other in ("runs", "sources", "bytes", "omop"):
+        assert other not in text.split("in:")[1]
+
+
+def test_omop_identity_normalizes_default_port() -> None:
+    a = load_module._omop_identity("postgresql://u:p@localhost/OMOP", "cdm")
+    b = load_module._omop_identity("postgresql://u:p@localhost:5432/OMOP", "cdm")
+    assert a == b
+
+
 def _stage3_status(url: str) -> str:
     with connect(url) as conn:
         return conn.execute(
