@@ -158,9 +158,7 @@ def test_example_loads_without_omop(tmp_path: Path, new_db) -> None:
         assert conn.execute("SELECT count(*) FROM deepphe.patient_id_mapping").fetchone()[0] > 0
 
 
-def test_resume_on_v1_shaped_database_refuses_and_creates_nothing(
-    tmp_path: Path, new_db
-) -> None:
+def test_resume_on_v1_shaped_database_refuses_and_creates_nothing(tmp_path: Path, new_db) -> None:
     params = dict(conninfo.conninfo_to_dict(new_db()))
     params["dbname"] = "postgres"
     with psycopg.connect(conninfo.make_conninfo(**params), autocommit=True) as conn:
@@ -238,3 +236,54 @@ def test_resume_with_different_cancer_types_refuses(
     assert statuses["stage3"] == "failed"  # the refused resume changed nothing
     ok = _load(new_db(), runs, tmp_path / "w", *args, "--cancer-types", "Lung,Prostate", "--resume")
     assert ok == 0
+
+
+def _stage3_status(url: str) -> str:
+    with connect(url) as conn:
+        return conn.execute(
+            "SELECT status FROM deepphe.load_state WHERE step = 'stage3'"
+        ).fetchone()[0]
+
+
+def test_bitmap_failure_fails_stage3_and_commits_no_empty_bitmap(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dphe_db_pipeline.extractor import import_parsed_data as ipd
+
+    def broken_bitmap(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ipd, "BitMap", broken_bitmap)
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
+    assert _stage3_status(new_db()) == "failed"
+    with connect(new_db()) as conn:
+        for table in ("concepts_by_group", "cancers_by_group", "tumors_by_group"):
+            exists = conn.execute("SELECT to_regclass(%s)", (f"deepphe.{table}",)).fetchone()[0]
+            if exists:
+                assert (
+                    conn.execute(
+                        f"SELECT count(*) FROM deepphe.{table} WHERE length(patient_bitmap) = 0"
+                    ).fetchone()[0]
+                    == 0
+                )
+
+
+def test_unreadable_attributes_csv_fails_stage3_instead_of_empty_table(
+    tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dphe_db_pipeline.extractor import import_parsed_data as ipd
+
+    real = ipd.csv.DictReader
+
+    def failing_reader(f, *a, **k):
+        if f.name.endswith("attributes_by_group.csv"):
+            raise OSError("unreadable")
+        return real(f, *a, **k)
+
+    monkeypatch.setattr(ipd.csv, "DictReader", failing_reader)
+    assert _load(new_db(), _runs(tmp_path), tmp_path / "w") == 1
+    assert _stage3_status(new_db()) == "failed"
+    with connect(new_db()) as conn:
+        assert (
+            conn.execute("SELECT to_regclass('deepphe.attributes_by_group')").fetchone()[0] is None
+        )

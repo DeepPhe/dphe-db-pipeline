@@ -23,19 +23,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from pyroaring import BitMap
+
 from dphe_db_pipeline.extractor.lookup_summary_tables import (
     LOOKUP_SUMMARY_TABLE_NAMES,
     LOOKUP_SUMMARY_TABLES,
 )
-
-BitMap: Any
-try:
-    from pyroaring import BitMap
-
-    BITMAP_AVAILABLE = True
-except ImportError:
-    BITMAP_AVAILABLE = False
-    BitMap = None
 
 # Increase CSV field size limit to handle very large patient_ids fields
 csv.field_size_limit(int(1e8))  # 100 MB limit
@@ -109,27 +102,17 @@ class DatabaseImporter:
             patient_ids_str: Comma-separated patient ID string
 
         Returns:
-            Serialized bitmap bytes, or empty bytes if bitmap not available
+            Serialized bitmap bytes. Errors propagate; the callers roll back and fail.
         """
-        if not BITMAP_AVAILABLE:
-            # Fallback: return empty bytes if library not available
-            return b""
+        if not patient_ids_str or patient_ids_str.strip() == "":
+            return BitMap().serialize()
 
-        try:
-            # Parse patient IDs from CSV string
-            if not patient_ids_str or patient_ids_str.strip() == "":
-                return BitMap().serialize()
+        # Convert to sequential IDs
+        patient_ids = [pid.strip() for pid in patient_ids_str.split(",") if pid.strip()]
+        sequential_ids = [self._get_or_create_sequential_id(pid) for pid in patient_ids]
 
-            # Convert to sequential IDs
-            patient_ids = [pid.strip() for pid in patient_ids_str.split(",") if pid.strip()]
-            sequential_ids = [self._get_or_create_sequential_id(pid) for pid in patient_ids]
-
-            # Create and serialize bitmap
-            bitmap = BitMap(sequential_ids)
-            return bitmap.serialize()
-        except Exception as e:
-            logger.warning("Failed to create bitmap: %s", type(e).__name__)
-            return b""
+        # Create and serialize bitmap
+        return BitMap(sequential_ids).serialize()
 
     def _create_patient_id_mapping_table(self) -> bool:
         """
@@ -245,10 +228,7 @@ class DatabaseImporter:
         for value, seq_ids in sorted(grouped_ids.items(), key=sort_key):
             if not seq_ids:
                 continue
-            if BITMAP_AVAILABLE:
-                bitmap_blob = BitMap(seq_ids).serialize()
-            else:
-                bitmap_blob = b""
+            bitmap_blob = BitMap(seq_ids).serialize()
 
             cursor.execute(
                 f"""
@@ -411,7 +391,7 @@ class DatabaseImporter:
             return data
         except Exception as e:
             logger.error("Failed to read %s: %s", csv_path.name, type(e).__name__)
-            return []
+            raise
 
     def create_and_import_concepts(self, csv_path: Path) -> bool:
         """
@@ -744,13 +724,6 @@ class DatabaseImporter:
         logger.info("IMPORTING PARSED DATA INTO DATABASE (WITH BITMAP OPTIMIZATION)")
         logger.info("=" * 80)
         logger.info(f"Data directory: {data_dir}")
-        logger.info(
-            f"Bitmap support: {'Enabled' if BITMAP_AVAILABLE else 'Disabled (install pyroaring)'}\n"
-        )
-
-        if not BITMAP_AVAILABLE:
-            logger.warning("pyroaring library not found. Install with: pip install pyroaring")
-            logger.warning("Continuing with empty bitmaps...\n")
 
         csv_files = {
             "concepts": data_dir / "concepts_by_group.csv",
