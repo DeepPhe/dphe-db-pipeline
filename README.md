@@ -56,8 +56,7 @@ docker run --rm --network host -v $PWD/work:/work dphe-pipeline:dev \
     load --db postgresql://dphe:dphe@localhost:55432/dphe_docker --example
 ```
 
-Output holds counts only: no patient IDs, file names or note text. See
-[docs/plan-streamlined-loader.md](docs/plan-streamlined-loader.md) for the design.
+Output holds counts only: no patient IDs, file names or note text.
 
 ## Pipeline stages
 
