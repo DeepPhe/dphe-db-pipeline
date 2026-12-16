@@ -28,15 +28,14 @@ The executable contains:
 - the project `LICENSE` and `NOTICE`;
 - license metadata for the embedded runtime dependencies and PyInstaller bootloader.
 
-SNOMED data is not used or embedded. The binary build installs the optional MySQL connector so
-that JSON, CSV, and MySQL source modes are all available in the same executable.
+SNOMED data is not used or embedded.
 
 ## Local unsigned build
 
 Run the build on the operating system and CPU architecture being targeted:
 
 ```bash
-uv sync --frozen --group binary --extra mysql
+uv sync --frozen --group binary
 uv run pyinstaller --clean --noconfirm packaging/dphe-pipeline.spec
 docker compose up -d postgres
 DATABASE_URL=postgresql://dphe:dphe@localhost:55432/dphe \
@@ -49,15 +48,15 @@ Build output and PyInstaller work files are written under `dist/` and `build/`, 
 
 ## CI
 
-The `build-binaries` workflow builds each artifact natively. Linux runs `--help`, the bundled
-three-stage example, and a multiprocessing loader check against PostgreSQL; non-Linux runners run
+The `build-binaries` workflow is started by hand from the Actions tab and builds each artifact
+natively. Linux runs `--help` and `load --example` with two worker processes against PostgreSQL; non-Linux runners run
 `--help` smoke checks because the full PostgreSQL service-container smoke path is Linux-only.
 Windows artifacts are Authenticode-signed
 and timestamped. macOS artifacts are signed during the PyInstaller build with a Developer ID
 Application identity, enabling hardened runtime for the executable and all embedded binaries, and
 are then submitted to Apple's notarization service.
 
-After all four builds pass, the workflow creates or updates a release in
+If the run's `publish` box is ticked, then after all four builds pass the workflow creates or updates a release in
 `DeepPhe/DeepPhe-Dist` using the tag `dphe-db-pipeline-<DPHE_VERSION>` (for example,
 `dphe-db-pipeline-7.1`) and uploads all four executables and their SHA-256 checksum files with
 replacement enabled.

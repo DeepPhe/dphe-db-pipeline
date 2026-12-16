@@ -1,10 +1,14 @@
 name: build signed binaries
 
+# Runs only when started by hand (Actions > build signed binaries > Run workflow).
+# It builds the executables every time, and publishes them only if "publish" is ticked.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      publish:
+        description: "Publish to DeepPhe-Dist, replacing the files of the DPHE_VERSION release"
+        type: boolean
+        default: false
 
 env:
   DIST_REPO: DeepPhe/DeepPhe-Dist
@@ -98,14 +102,14 @@ jobs:
           python-version: "3.12"
 
       - name: Install binary-build dependencies
-        run: uv sync --frozen --group binary --extra mysql
+        run: uv sync --frozen --group binary
 
       - name: Build one-file executable
         run: uv run pyinstaller --clean --noconfirm packaging/dphe-pipeline.spec
 
       - name: Start PostgreSQL for Linux smoke test
         if: runner.os == 'Linux'
-        run: docker compose up -d postgres
+        run: docker compose up -d --wait postgres
 
       - name: Smoke-test frozen executable (Linux full run)
         if: runner.os == 'Linux'
@@ -200,6 +204,7 @@ jobs:
   publish:
     name: Publish signed DeepPhe-Dist release
     needs: build
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     environment: DPHE 7.1
     env:

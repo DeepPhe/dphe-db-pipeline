@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from zipfile import ZipFile
+from urllib.parse import urlsplit
 
 import psycopg
 
@@ -45,51 +45,36 @@ def main() -> int:
     if not database_url:
         raise RuntimeError("DATABASE_URL is required for the PostgreSQL smoke test.")
 
-    with tempfile.TemporaryDirectory(prefix="DeepPheVizDbCreator-smoke-") as temp_dir:
-        work_dir = Path(temp_dir)
-        run_result = _run(binary, cwd=work_dir)
-        summaries = work_dir / "output" / "extraction" / "data" / "patient_summaries.jsonl"
+    # `load` creates its target database and refuses one that is already loaded.
+    target_url = urlsplit(database_url)._replace(path="/dphe_smoke").geturl()
 
-        if run_result.returncode != 0 or not summaries.is_file():
+    with tempfile.TemporaryDirectory(prefix="DeepPheVizDbCreator-smoke-") as temp_dir:
+        # Two worker processes, so frozen multiprocessing is exercised too.
+        run_result = _run(
+            binary,
+            "load",
+            "--db",
+            target_url,
+            "--example",
+            "--processes",
+            "2",
+            cwd=Path(temp_dir),
+        )
+        if run_result.returncode != 0:
             raise RuntimeError(
-                f"Frozen default run failed ({run_result.returncode}).\n"
+                f"Frozen example load failed ({run_result.returncode}).\n"
                 f"stdout:\n{run_result.stdout}\nstderr:\n{run_result.stderr}"
             )
 
-        with psycopg.connect(database_url) as conn:
+        with psycopg.connect(target_url) as conn:
             files_count = conn.execute("SELECT COUNT(*) FROM deepphe.files").fetchone()[0]
             summary_count = conn.execute(
                 "SELECT COUNT(*) FROM deepphe.patient_summaries"
             ).fetchone()[0]
         if files_count <= 0 or summary_count <= 0:
             raise RuntimeError(
-                "Frozen default run did not populate PostgreSQL tables: "
+                "Frozen example load did not populate PostgreSQL tables: "
                 f"files={files_count}, patient_summaries={summary_count}"
-            )
-
-    # Exercise frozen multiprocessing explicitly. The default example uses a directory,
-    # while --input-zipdir dispatches zip files through worker processes.
-    with tempfile.TemporaryDirectory(prefix="DeepPheVizDbCreator-multiprocess-") as temp_dir:
-        work_dir = Path(temp_dir)
-        zip_dir = work_dir / "zips"
-        zip_dir.mkdir()
-        for index in range(2):
-            with ZipFile(zip_dir / f"patient-{index}.zip", "w") as archive:
-                archive.writestr(f"patient-{index}.json", f'{{"patient": {index}}}')
-
-        multiprocessing_result = _run(
-            binary,
-            "--skip-importer",
-            "--skip-extractor",
-            "--input-zipdir",
-            str(zip_dir),
-            cwd=work_dir,
-        )
-        if multiprocessing_result.returncode != 0:
-            raise RuntimeError(
-                f"Frozen multiprocessing run failed ({multiprocessing_result.returncode}).\n"
-                f"stdout:\n{multiprocessing_result.stdout}\n"
-                f"stderr:\n{multiprocessing_result.stderr}"
             )
 
     print(f"Smoke test passed: {binary}")

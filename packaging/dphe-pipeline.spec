@@ -15,30 +15,16 @@ datas = [
         str(package_root / "resources" / "example"),
         "dphe_db_pipeline/resources/example",
     ),
-    (
-        str(package_root / "omop_importer" / "omop-config.js"),
-        "dphe_db_pipeline/omop_importer",
-    ),
-    (
-        str(package_root / "omop_importer" / "lookup_tables" / "ICD_CODES"),
-        "dphe_db_pipeline/omop_importer/lookup_tables/ICD_CODES",
-    ),
-    (
-        str(package_root / "omop_importer" / "cdm" / "ddl"),
-        "dphe_db_pipeline/omop_importer/cdm/ddl",
-    ),
     (str(project_root / "LICENSE"), "."),
     (str(project_root / "NOTICE"), "."),
 ]
 
 # Preserve the licenses and package metadata for dependencies embedded in the executable.
 for distribution in (
-    "mysql-connector-python",
     "psycopg",
     "psycopg-binary",
     "pyinstaller",
     "pyroaring",
-    "python-dotenv",
     "zstandard",
 ):
     datas += copy_metadata(distribution)
