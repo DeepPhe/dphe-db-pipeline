@@ -17,54 +17,22 @@ from .models import _ALL_BUCKETS, PatientSummary
 
 
 def _dedup_bucket(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate and merge items within a single bucket.
+    """Collapse duplicates with the same name and the same DeepPhe tags.
 
-    1. Cross-table duplicates: same (name, negated) -> keep the richest entry.
-    2. Affirmed/negated conflict: same name with both -> keep affirmed,
-       add ``conflicted: true``.
+    The richest entry (most keys) is kept, in order of first appearance.
+    A name that appears with different negated/uncertain/historic tags yields
+    one entry per combination: we report what DeepPhe tagged and do not infer
+    a conflict, pick a winner or combine tags.
     """
-    # Pass 1: collapse exact (name, negated) duplicates.
-    merged: dict[tuple[str, bool], dict[str, Any]] = {}
+    merged: dict[_Key, dict[str, Any]] = {}
     for item in items:
-        name = item["name"]
-        neg = item.get("negated", False)
-        key = (name, neg)
-
+        key = _key(item)
         existing = merged.get(key)
-        if existing is None:
+        # Same tags; keep the entry with more other keys (e.g. source).
+        if existing is None or len(item) > len(existing):
             merged[key] = dict(item)
-        else:
-            # Keep the entry with more modifier keys (uncertain, historic).
-            if len(item) > len(existing):
-                merged[key] = dict(item)
 
-    # Pass 2: resolve affirmed/negated conflicts on the same name.
-    by_name: dict[str, list[tuple[str, bool]]] = {}
-    for key in merged:
-        by_name.setdefault(key[0], []).append(key)
-
-    result: dict[tuple[str, bool], dict[str, Any]] = {}
-    for name, keys in by_name.items():
-        if len(keys) == 1:
-            result[keys[0]] = merged[keys[0]]
-            continue
-
-        affirmed_key = (name, False)
-        negated_key = (name, True)
-        affirmed = merged.get(affirmed_key)
-        negated = merged.get(negated_key)
-
-        if affirmed and negated:
-            winner = dict(affirmed)
-            winner.pop("negated", None)
-            winner["conflicted"] = True
-            result[affirmed_key] = winner
-        elif affirmed:
-            result[affirmed_key] = affirmed
-        elif negated:
-            result[negated_key] = negated
-
-    return list(result.values())
+    return list(merged.values())
 
 
 def _dedup_staging(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -92,30 +60,30 @@ def _is_gene_product(name: str) -> bool:
     return False
 
 
-def _merge_modifiers(
-    target: dict[str, Any], source: dict[str, Any]
-) -> None:
-    """Copy uncertain/historic/conflicted from source into target if missing."""
-    for key in ("uncertain", "historic", "conflicted"):
-        if source.get(key) and not target.get(key):
-            target[key] = True
+_Key = tuple[str, bool, bool, bool]
 
 
-def _names_set(items: list[dict[str, Any]]) -> set[str]:
-    """Return the set of names in a bucket list."""
-    return {item["name"] for item in items}
+def _key(item: dict[str, Any]) -> _Key:
+    """Identity of an item: its name plus DeepPhe's negated/uncertain/historic tags."""
+    return (
+        item["name"],
+        bool(item.get("negated", False)),
+        bool(item.get("uncertain", False)),
+        bool(item.get("historic", False)),
+    )
 
 
-def _item_by_name(items: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
-    """Find the first item with the given name, or None."""
-    for item in items:
-        if item["name"] == name:
-            return item
-    return None
+def _keys_set(items: list[dict[str, Any]]) -> set[_Key]:
+    """Return the set of identity keys in a bucket list."""
+    return {_key(item) for item in items}
 
 
 def dedup_and_merge(summary: PatientSummary) -> PatientSummary:
-    """Post-process a patient summary: dedup, merge conflicts, reclassify.
+    """Post-process a patient summary: dedup, reclassify.
+
+    Items are matched on name and all three DeepPhe tags (negated, uncertain,
+    historic). An item is only dropped as a duplicate of an identically tagged
+    item, and tags are never copied from one item to another.
 
     Execution order:
     1. Cross-bucket dedup: treatments duplicated in biomarkers/procedures/findings
@@ -128,17 +96,12 @@ def dedup_and_merge(summary: PatientSummary) -> PatientSummary:
     """
 
     # --- 1. Cross-bucket dedup: treatments that exist in a more specific bucket ---
-    specific_names = _names_set(summary.biomarkers) | _names_set(summary.procedures) | _names_set(summary.findings)
+    specific_keys = (
+        _keys_set(summary.biomarkers) | _keys_set(summary.procedures) | _keys_set(summary.findings)
+    )
     remaining_treatments: list[dict[str, Any]] = []
     for item in summary.treatments:
-        if item["name"] in specific_names:
-            # Merge modifiers from treatments version into the existing copy
-            for bucket in (summary.biomarkers, summary.procedures, summary.findings):
-                existing = _item_by_name(bucket, item["name"])
-                if existing is not None:
-                    _merge_modifiers(existing, item)
-                    break
-        else:
+        if _key(item) not in specific_keys:
             remaining_treatments.append(item)
     summary.treatments = remaining_treatments
 
@@ -147,12 +110,8 @@ def dedup_and_merge(summary: PatientSummary) -> PatientSummary:
     for item in summary.treatments:
         if item["name"] in IHC_STAINS or _is_gene_product(item["name"]):
             # Only add if not already present in biomarkers
-            if item["name"] not in _names_set(summary.biomarkers):
+            if _key(item) not in _keys_set(summary.biomarkers):
                 summary.biomarkers.append(item)
-            else:
-                existing = _item_by_name(summary.biomarkers, item["name"])
-                if existing is not None:
-                    _merge_modifiers(existing, item)
         else:
             remaining_treatments.append(item)
     summary.treatments = remaining_treatments
@@ -171,33 +130,24 @@ def dedup_and_merge(summary: PatientSummary) -> PatientSummary:
     remaining_findings: list[dict[str, Any]] = []
     for item in summary.findings:
         if item["name"] in RECEPTOR_STATUS_NAMES:
-            if item["name"] not in _names_set(summary.biomarkers):
+            if _key(item) not in _keys_set(summary.biomarkers):
                 summary.biomarkers.append(item)
-            else:
-                existing = _item_by_name(summary.biomarkers, item["name"])
-                if existing is not None:
-                    _merge_modifiers(existing, item)
         else:
             remaining_findings.append(item)
     summary.findings = remaining_findings
 
     # --- 5. Cancer/tumor merge into diagnoses ---
-    dx_names = _names_set(summary.diagnoses)
+    dx_keys = _keys_set(summary.diagnoses)
     for source_bucket in (summary.cancers, summary.tumors):
         source_label = "cancer" if source_bucket is summary.cancers else "tumor"
         for item in source_bucket:
-            name = item["name"]
-            if name in dx_names:
-                # Merge modifiers into the existing diagnoses entry
-                existing = _item_by_name(summary.diagnoses, name)
-                if existing is not None:
-                    _merge_modifiers(existing, item)
-            else:
+            key = _key(item)
+            if key not in dx_keys:
                 # Move into diagnoses with a source tag
                 new_item = dict(item)
                 new_item["source"] = source_label
                 summary.diagnoses.append(new_item)
-                dx_names.add(name)
+                dx_keys.add(key)
     summary.cancers = []
     summary.tumors = []
 
