@@ -104,7 +104,7 @@ The primary input for concept extraction. Two top-level keys:
 
 | Field | Type | Used by | Notes |
 |---|---|---|---|
-| `dpheGroup` | string | Stage 3 | Semantic group; drives the patient-summary bucket. See [group values](#dphegroup-values). |
+| `dpheGroup` | string | Stage 3 | Semantic group. Kept as emitted in patient summaries. |
 | `preferredText` | string | Stage 3 | Human-readable label, carried into `extracted_concepts` CSV. |
 | `classUri` | string | Stage 3 | Ontology class; the grouping key in `concepts_by_group`. |
 | `negated` | boolean | Stage 3 | Part of the grouping key. |
@@ -113,7 +113,7 @@ The primary input for concept extraction. Two top-level keys:
 | `confidence` | integer | Stage 3 | 0–100; carried to CSV, not used for filtering. |
 | `id` | string | — | Concept ID referenced by `conceptRelations` and `_Cancers.json`. |
 | `mentionIds` | string[] | — | Links to `mentions[]` in the `_Doc.json` files. |
-| `codifications` | object[] | — | `{source, codes[]}`, e.g. UMLS CUIs. |
+| `codifications` | object[] | Stage 3 | `{source, codes[]}`, e.g. UMLS CUIs. Kept in patient summaries. |
 
 `conceptRelations[]` is stored but not consumed by the extractor. Relation types seen in the
 bundled example: `hasAssociatedSite`, `hasBehavior`, `hasClinical_T`/`_N`/`_M`,
@@ -121,26 +121,14 @@ bundled example: `hasAssociatedSite`, `hasBehavior`, `hasClinical_T`/`_N`/`_M`,
 `hasLaterality`, `hasLymphNode`, `hasMass`, `hasProcedure`, `hasQuadrant`, `hasStage`,
 `hasTestResult`, `hasTissue`, `hasTreatment`.
 
-### `dpheGroup` values
+### Patient summaries
 
-Groups map to patient-summary buckets in
-`src/dphe_db_pipeline/extractor/patient_summaries/config.py`. Unmapped groups fall through to
-the `other_concepts` bucket.
+Each row of `deepphe.patient_summaries` is built from that patient's own two files, with no
+relabeling, regrouping, merging or filtering:
 
-| Bucket | `dpheGroup` values |
-|---|---|
-| `diagnoses` | `Neoplasm`, `Disease or Disorder` |
-| `staging` | `Disease Stage Qualifier`, `Generic TNM Finding`, `Pathologic TNM Finding` |
-| `grading` | `Disease Grade Qualifier` |
-| `biomarkers` | `Gene`, `Gene Product` |
-| `findings` | `Clinical Test Result`, `Finding`, `Mass`, `Pathologic Process` |
-| `procedures` | `Intervention or Procedure` |
-| `treatments` | `Chemo/immuno/hormone Therapy Regimen`, `Pharmacologic Substance` |
-| `behavior` | `Behavior` |
-| `anatomy` | `Body Part`, `Lymph Node`, `Organ System`, `Tissue` |
-| `clinical_course` | `Clinical Course of Disease` |
-| `qualifiers` | `Disease Qualifier`, `General Qualifier`, `Side`, `Spatial Qualifier`, `Temporal Qualifier` |
-| `other_concepts` | `Body Fluid or Substance`, `Dose`, `Property or Attribute`, anything unmapped |
+- `cancers`: the contents of `_Cancers.json`, unchanged.
+- `concepts`: the `concepts` array of `_Concepts.json`, unchanged except that `mentionIds`
+  is left out.
 
 ## `<patient_id>_Cancers.json` — cancers, tumors, attributes
 

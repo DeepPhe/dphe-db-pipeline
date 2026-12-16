@@ -4,15 +4,8 @@ Generate per-patient structured summaries from the grouped PostgreSQL tables.
 
 Reads:
   - patient_id_mapping     (sequential_id <-> patient_id)
-  - concepts_by_group      (bitmap-indexed concept rows)
-  - attributes_by_group    (bitmap-indexed attribute rows)
-  - cancers_by_group       (bitmap-indexed cancer rows)
-  - tumors_by_group        (bitmap-indexed tumor rows)
-  - lookup_age_at_dx_by_group    (optional -- demographic lookup)
-  - lookup_gender_by_group       (optional)
-  - lookup_race_by_group         (optional)
-  - lookup_ethnicity_by_group    (optional)
-  - lookup_cancers_by_group      (optional)
+  - files                  (each patient's _Concepts.json and _Cancers.json)
+  - lookup_*_by_group      (optional -- demographic lookups)
 
 Writes:
     output/extraction/data/patient_summaries.jsonl
@@ -24,24 +17,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from dphe_db_pipeline.extractor.extractors.extract_cancers_data import DatabaseReader
 from dphe_db_pipeline.extractor.lookup_summary_tables import LOOKUP_SUMMARY_TABLE_NAMES
-from dphe_db_pipeline.extractor.patient_summaries.bitmap_index import (
-    preload_attributes,
-    preload_cancers,
-    preload_concepts,
-    preload_tumors,
-)
+from dphe_db_pipeline.extractor.patient_summaries.build import build_patient_summary
 from dphe_db_pipeline.extractor.patient_summaries.demographics import load_demographics
-from dphe_db_pipeline.extractor.patient_summaries.models import (
-    IndexedRow,
-    PatientSummary,
-    _hit_to_dict,
-)
-from dphe_db_pipeline.extractor.patient_summaries.postprocess import dedup_and_merge
 from dphe_db_pipeline.postgres import DEEPPHE_SCHEMA, connect, table_exists
 
 logger = logging.getLogger(__name__)
@@ -84,66 +66,19 @@ def _try_load_demographics(
         raise
 
 
-def _try_preload(
-    conn: Any,
-    table: str,
-    loader: Callable[[Any], list[IndexedRow]],
-) -> list[IndexedRow]:
-    """Preload a bitmap index table; empty list if absent, errors propagate."""
-    if not _table_exists(conn, table):
-        logger.warning("Table '%s' not found -- skipping.", table)
-        return []
-    try:
-        return loader(conn)
-    except Exception as exc:
-        logger.error("Failed to preload %s: %s", table, type(exc).__name__)
-        raise
-
-
-# ---------------------------------------------------------------------------
-# Core generation
-# ---------------------------------------------------------------------------
-
-
-def build_summary(
-    sequential_id: int,
-    patient_id: str,
-    demographics: dict[str, str | None],
-    index_rows: list[IndexedRow],
-) -> PatientSummary:
-    """Build a PatientSummary by scanning all bitmap index rows for this patient."""
-    summary = PatientSummary(
-        patient_id=patient_id,
-        sequential_id=sequential_id,
-        demographics=demographics,
-    )
-
-    for row in index_rows:
-        if sequential_id not in row.bitmap:
-            continue
-        hit = row.hit_factory(sequential_id)
-        if hit is None:
-            continue
-        bucket_list = getattr(summary, hit.bucket, None)
-        if bucket_list is None:
-            bucket_list = summary.other_concepts
-        bucket_list.append(_hit_to_dict(hit))
-
-    return summary
-
-
 def generate_patient_summaries(
     database_url: str | None,
     output_path: Path,
 ) -> int:
     """
-    Generate patient_summaries.jsonl.
+    Generate patient_summaries.jsonl, one line per patient in patient_id_mapping.
 
     Returns:
         Number of patients written.
     """
     logger.info("Connecting to PostgreSQL")
     conn = connect(database_url)
+    reader = DatabaseReader(database_url)
 
     try:
         if not _table_exists(conn, "patient_id_mapping"):
@@ -159,37 +94,46 @@ def generate_patient_summaries(
             logger.warning("patient_id_mapping is empty -- nothing to generate.")
             return 0
 
-        # Load demographics (optional)
         demographics_map = _try_load_demographics(conn)
+        remaining = {patient_id: seq_id for seq_id, patient_id in patient_map.items()}
 
-        # Preload all bitmap index tables
-        logger.info("Preloading bitmap index tables...")
-        all_rows = []
-        all_rows.extend(_try_preload(conn, "concepts_by_group", preload_concepts))
-        all_rows.extend(_try_preload(conn, "attributes_by_group", preload_attributes))
-        all_rows.extend(_try_preload(conn, "cancers_by_group", preload_cancers))
-        all_rows.extend(_try_preload(conn, "tumors_by_group", preload_tumors))
-        logger.info("Loaded %d total bitmap rows", len(all_rows))
+        if not reader.connect():
+            raise RuntimeError("could not connect to read DeepPhe output files")
 
-        # Write JSONL
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        written = 0
+        written = no_concepts = no_cancers = 0
+
         with open(output_path, "w", encoding="utf-8") as out_file:
-            for seq_id in sorted(patient_map):
-                patient_id = patient_map[seq_id]
-                demographics = demographics_map.get(seq_id, {})
 
-                summary = build_summary(seq_id, patient_id, demographics, all_rows)
-                summary = dedup_and_merge(summary)
-
-                line = json.dumps(summary.to_dict(), ensure_ascii=False)
-                out_file.write(line + "\n")
+            def write(patient_id: str, seq_id: int, concepts: Any, cancers: Any) -> None:
+                nonlocal written, no_concepts, no_cancers
+                no_concepts += concepts is None
+                no_cancers += cancers is None
+                summary = build_patient_summary(
+                    patient_id, seq_id, demographics_map.get(seq_id, {}), concepts, cancers
+                )
+                out_file.write(json.dumps(summary, ensure_ascii=False) + "\n")
                 written += 1
 
+            for patient_id, concepts, cancers in reader.iter_patient_outputs():
+                seq_id = remaining.pop(patient_id, None)
+                if seq_id is not None:
+                    write(patient_id, seq_id, concepts, cancers)
+
+            for patient_id, seq_id in sorted(remaining.items()):
+                write(patient_id, seq_id, None, None)
+
+        if no_concepts or no_cancers:
+            logger.warning(
+                "%d patient(s) have no _Concepts.json and %d have no _Cancers.json",
+                no_concepts,
+                no_cancers,
+            )
         logger.info("Wrote %d patient summaries to %s", written, output_path)
         return written
 
     finally:
+        reader.disconnect()
         conn.close()
 
 

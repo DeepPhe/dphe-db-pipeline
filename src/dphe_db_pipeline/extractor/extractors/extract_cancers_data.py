@@ -244,6 +244,59 @@ class DatabaseReader:
             logger.info(f"Concept file loading complete: {success_count} succeeded, {error_count} skipped")
 
 
+    def iter_patient_outputs(
+        self,
+        chunk_size: int = 500,
+    ) -> Iterator[tuple[str, Any | None, Any | None]]:
+        """Yield (patient_id, concepts_json, cancers_json), one tuple per patient.
+
+        Only file names are held for the whole cohort; contents are read chunk_size
+        patients at a time. A file that can't be read is an error, not a missing file:
+        a summary silently built without it would look like a patient with no findings.
+        """
+        if not self.conn:
+            raise RuntimeError("Database not connected")
+
+        files = table_ref('files', DEEPPHE_SCHEMA)
+        names = [row[0] for row in self.conn.execute(
+            f"SELECT filename FROM {files} "
+            "WHERE (filename LIKE '%_Concepts.json' AND filename NOT LIKE 'all_concepts_%') "
+            "OR filename LIKE '%_Cancers.json'"
+        ).fetchall()]
+
+        by_patient: dict[str, dict[str, str]] = {}
+        for filename in sorted(names):
+            basename = Path(filename).name
+            for suffix in ('_Concepts.json', '_Cancers.json'):
+                if basename.endswith(suffix):
+                    by_patient.setdefault(basename[:-len(suffix)], {})[suffix] = filename
+
+        patient_ids = sorted(by_patient)
+        for start in range(0, len(patient_ids), chunk_size):
+            chunk = patient_ids[start:start + chunk_size]
+            wanted = [name for pid in chunk for name in by_patient[pid].values()]
+            parsed: dict[str, Any] = {}
+            unreadable = 0
+            for filename, content, encoding in self.conn.execute(
+                f"SELECT filename, content, encoding FROM {files} WHERE filename = ANY(%s)",
+                (wanted,),
+            ).fetchall():
+                try:
+                    parsed[filename] = json.loads(decode_stored_content(content, encoding))
+                except Exception:
+                    unreadable += 1
+            if unreadable:
+                raise ExtractionError(f"{unreadable} DeepPhe output file(s) could not be read")
+
+            for pid in chunk:
+                found = by_patient[pid]
+                yield (
+                    pid,
+                    parsed.get(found.get('_Concepts.json', '')),
+                    parsed.get(found.get('_Cancers.json', '')),
+                )
+
+
 class CancerDataExtractor:
     """Extract and process cancer data from parsed JSON data."""
 

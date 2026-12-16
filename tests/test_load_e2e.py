@@ -314,7 +314,7 @@ def test_unreadable_attributes_csv_fails_stage3_instead_of_empty_table(
         )
 
 
-@pytest.mark.parametrize("target", ["preload_concepts", "load_demographics"])
+@pytest.mark.parametrize("target", ["build_patient_summary", "load_demographics"])
 def test_summary_input_failure_fails_stage3(
     tmp_path: Path, new_db, monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
