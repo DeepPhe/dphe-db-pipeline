@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Regression tests for ignoring attribute `value` across the pipeline."""
+"""Regression tests for keeping attribute `value` verbatim across the pipeline."""
 
 import csv
 import importlib.util
 from pathlib import Path
+
+import pytest
 
 
 def _load_module(relative_path: str, module_name: str):
@@ -18,8 +20,8 @@ def _load_module(relative_path: str, module_name: str):
     return module
 
 
-def test_parse_attributes_ignores_value_column(tmp_path):
-    """Rows differing only by `value` should collapse into one grouped attribute."""
+def test_parse_attributes_groups_by_value(tmp_path):
+    """Rows differing only by `value` should become separate grouped attributes."""
     parser_module = _load_module(
         "src/dphe_db_pipeline/extractor/parsers/parse_attributes_by_group.py",
         "parse_attributes_by_group_for_test",
@@ -65,20 +67,33 @@ def test_parse_attributes_ignores_value_column(tmp_path):
 
     grouped = parser_module.parse_attributes_csv_files(tmp_path)
 
-    assert len(grouped) == 1
-    only_group_patients = next(iter(grouped.values()))
-    assert only_group_patients == {"p1", "p2"}
+    assert grouped == {
+        ("Course", "BulkyDisease", "", False, False, False): {"p1"},
+        ("Course", "BulkyDisease", "Bulky Disease", False, False, False): {"p2"},
+    }
 
     grouped_csv = tmp_path / "attributes_by_group.csv"
     parser_module.export_to_csv(grouped, grouped_csv)
     with open(grouped_csv, encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames is not None
-        assert "value" not in reader.fieldnames
+        assert reader.fieldnames[:3] == ["attribute_name", "classUri", "value"]
+        assert [row["value"] for row in reader] == ["", "Bulky Disease"]
 
 
-def test_extractor_does_not_emit_value_column(tmp_path):
-    """CancerDataExtractor attribute output should never include a `value` field."""
+@pytest.mark.parametrize(
+    ("value_fields", "expected"),
+    [
+        ({"value": "Positive"}, "Positive"),
+        ({"value": "+;positive"}, "+;positive"),
+        ({"value": " Mixed Case "}, " Mixed Case "),
+        ({"value": ""}, ""),
+        ({"value": None}, ""),
+        ({}, ""),
+    ],
+)
+def test_extractor_emits_value_verbatim(tmp_path, value_fields, expected):
+    """CancerDataExtractor attribute output keeps `value` exactly as emitted."""
     extractor_module = _load_module(
         "src/dphe_db_pipeline/extractor/extractors/extract_cancers_data.py",
         "extract_cancers_data_for_test",
@@ -94,7 +109,7 @@ def test_extractor_does_not_emit_value_column(tmp_path):
             "id": "attr-1",
             "values": [
                 {
-                    "value": "Bulky Disease",
+                    **value_fields,
                     "classUri": "BulkyDisease",
                     "id": "value-1",
                     "negated": False,
@@ -112,7 +127,7 @@ def test_extractor_does_not_emit_value_column(tmp_path):
     )
 
     assert len(extractor.attributes_data) == 1
-    assert "value" not in extractor.attributes_data[0]
+    assert extractor.attributes_data[0]["value"] == expected
 
     extractor._write_csv_files()
 
@@ -122,11 +137,11 @@ def test_extractor_does_not_emit_value_column(tmp_path):
     with open(output_csv, encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames is not None
-        assert "value" not in reader.fieldnames
+        assert [row["value"] for row in reader] == [expected]
 
 
-def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url: str):
-    """Importer should create attributes_by_group table without a `value` column."""
+def test_importer_attributes_table_keeps_value(tmp_path, pg_database_url: str):
+    """Importer should store `value` verbatim, with an empty CSV cell as ''."""
     importer_module = _load_module(
         "src/dphe_db_pipeline/extractor/import_parsed_data.py",
         "import_parsed_data_for_test",
@@ -140,6 +155,7 @@ def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url
             fieldnames=[
                 "attribute_name",
                 "classUri",
+                "value",
                 "negated",
                 "uncertain",
                 "historic",
@@ -148,17 +164,19 @@ def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url
             ],
         )
         writer.writeheader()
-        writer.writerow(
-            {
-                "attribute_name": "Course",
-                "classUri": "BulkyDisease",
-                "negated": "False",
-                "uncertain": "False",
-                "historic": "True",
-                "num_patients": "1",
-                "patient_ids": "9999999999",
-            }
-        )
+        for value in ("Positive", ""):
+            writer.writerow(
+                {
+                    "attribute_name": "Course",
+                    "classUri": "BulkyDisease",
+                    "value": value,
+                    "negated": "False",
+                    "uncertain": "False",
+                    "historic": "True",
+                    "num_patients": "1",
+                    "patient_ids": "9999999999",
+                }
+            )
 
     importer = importer_module.DatabaseImporter(pg_database_url)
     assert importer.connect() is True
@@ -178,12 +196,16 @@ def test_importer_attributes_table_has_no_value_column(tmp_path, pg_database_url
                 """
             )
         ]
-        assert "value" not in columns
+        assert columns.index("value") == columns.index("classuri") + 1
 
         rows = cursor.execute(
-            "SELECT attribute_name, classUri, num_patients FROM deepphe.attributes_by_group"
+            "SELECT attribute_name, classUri, value, num_patients "
+            "FROM deepphe.attributes_by_group ORDER BY id"
         ).fetchall()
-        assert rows == [("Course", "BulkyDisease", 1)]
+        assert rows == [
+            ("Course", "BulkyDisease", "Positive", 1),
+            ("Course", "BulkyDisease", "", 1),
+        ]
     finally:
         importer.disconnect()
 
@@ -198,7 +220,7 @@ def test_importer_creates_empty_attributes_table_when_csv_has_no_rows(
     )
     csv_path = tmp_path / "attributes_by_group.csv"
     csv_path.write_text(
-        "attribute_name,classUri,negated,uncertain,historic,num_patients,patient_ids\n",
+        "attribute_name,classUri,value,negated,uncertain,historic,num_patients,patient_ids\n",
         encoding="utf-8",
     )
 

@@ -3,8 +3,8 @@
 Parse extracted_attributes_*.csv files and list all patients for each unique
 attribute.
 
-Groups attributes by name, classUri, and modifiers (negated, uncertain,
-historic), then lists all patients that have each unique attribute classUri.
+Groups attributes by name, classUri, value, and modifiers (negated, uncertain,
+historic), then lists all patients that have each unique combination.
 """
 
 import csv
@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 
-def parse_attributes_csv_files(attributes_dir: Path) -> dict[tuple[str, str, bool, bool, bool], set[str]]:
+def parse_attributes_csv_files(attributes_dir: Path) -> dict[tuple[str, str, str, bool, bool, bool], set[str]]:
     """
     Parse all extracted_attributes_*.csv files and group patients by attribute.
 
@@ -21,7 +21,7 @@ def parse_attributes_csv_files(attributes_dir: Path) -> dict[tuple[str, str, boo
 
     Returns:
         Dictionary mapping
-        (attribute_name, classUri, negated, uncertain, historic)
+        (attribute_name, classUri, value, negated, uncertain, historic)
         to set of patient IDs
     """
     attributes_by_group = defaultdict(set)
@@ -36,42 +36,42 @@ def parse_attributes_csv_files(attributes_dir: Path) -> dict[tuple[str, str, boo
 
     for csv_file in attribute_files:
         print(f"  Processing {csv_file.name}...")
-        with open(csv_file, encoding='utf-8') as f:
+        with open(csv_file, newline='', encoding='utf-8') as f:
             reader = csv.DictReader(f)
 
             for row in reader:
                 patient_id = row['patient_id']
                 attribute_name = row['attribute_name']
                 class_uri = row['classUri']
+                value = row.get('value', '')
                 negated = row['negated'].lower() == 'true'
                 uncertain = row['uncertain'].lower() == 'true'
                 historic = row['historic'].lower() == 'true'
 
-                # Group by normalized identity; ignore display text "value".
-                attribute_key = (attribute_name, class_uri, negated, uncertain, historic)
+                attribute_key = (attribute_name, class_uri, value, negated, uncertain, historic)
                 attributes_by_group[attribute_key].add(patient_id)
 
     return attributes_by_group
 
 
-def print_attributes_by_group(attributes_by_group: dict[tuple[str, str, bool, bool, bool], set[str]]) -> None:
+def print_attributes_by_group(attributes_by_group: dict[tuple[str, str, str, bool, bool, bool], set[str]]) -> None:
     """
-    Print attributes grouped by name, classUri, and modifiers.
+    Print attributes grouped by name, classUri, value, and modifiers.
 
     Args:
         attributes_by_group: Dictionary mapping attribute keys to patient sets
     """
-    # Sort by attribute_name, classUri, then modifiers
+    # Sort by attribute_name, classUri, value, then modifiers
     sorted_attributes = sorted(
         attributes_by_group.items(),
-        key=lambda x: (x[0][0], x[0][1], x[0][2], x[0][3], x[0][4])
+        key=lambda x: x[0]
     )
 
     print("\n" + "="*150)
-    print("ATTRIBUTES GROUPED BY name, classUri, AND MODIFIERS")
+    print("ATTRIBUTES GROUPED BY name, classUri, value, AND MODIFIERS")
     print("="*150 + "\n")
 
-    for (attr_name, class_uri, negated, uncertain, historic), patient_ids in sorted_attributes:
+    for (attr_name, class_uri, value, negated, uncertain, historic), patient_ids in sorted_attributes:
         modifiers = []
         if negated:
             modifiers.append("NEGATED")
@@ -84,10 +84,10 @@ def print_attributes_by_group(attributes_by_group: dict[tuple[str, str, bool, bo
         patient_list = ", ".join(sorted(patient_ids))
         num_patients = len(patient_ids)
 
-        print(f"Name: {attr_name:30} | classUri: {class_uri:40} | {modifiers_str:30} | Patients ({num_patients}): {patient_list}")
+        print(f"Name: {attr_name:30} | classUri: {class_uri:40} | value: {value:20} | {modifiers_str:30} | Patients ({num_patients}): {patient_list}")
 
 
-def export_to_csv(attributes_by_group: dict[tuple[str, str, bool, bool, bool], set[str]], output_file: Path) -> None:
+def export_to_csv(attributes_by_group: dict[tuple[str, str, str, bool, bool, bool], set[str]], output_file: Path) -> None:
     """
     Export grouped attributes to CSV file.
 
@@ -96,21 +96,22 @@ def export_to_csv(attributes_by_group: dict[tuple[str, str, bool, bool, bool], s
         output_file: Output CSV file path
     """
     with open(output_file, 'w', newline='', encoding='utf-8') as f:
-        fieldnames = ['attribute_name', 'classUri', 'negated', 'uncertain', 'historic', 'num_patients', 'patient_ids']
+        fieldnames = ['attribute_name', 'classUri', 'value', 'negated', 'uncertain', 'historic', 'num_patients', 'patient_ids']
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
 
-        # Sort by attribute_name, classUri, then modifiers
+        # Sort by attribute_name, classUri, value, then modifiers
         sorted_attributes = sorted(
             attributes_by_group.items(),
-            key=lambda x: (x[0][0], x[0][1], x[0][2], x[0][3], x[0][4])
+            key=lambda x: x[0]
         )
 
-        for (attr_name, class_uri, negated, uncertain, historic), patient_ids in sorted_attributes:
+        for (attr_name, class_uri, value, negated, uncertain, historic), patient_ids in sorted_attributes:
             sorted_patients = ", ".join(sorted(patient_ids))
             writer.writerow({
                 'attribute_name': attr_name,
                 'classUri': class_uri,
+                'value': value,
                 'negated': negated,
                 'uncertain': uncertain,
                 'historic': historic,
@@ -119,7 +120,7 @@ def export_to_csv(attributes_by_group: dict[tuple[str, str, bool, bool, bool], s
             })
 
 
-def print_statistics(attributes_by_group: dict[tuple[str, str, bool, bool, bool], set[str]]) -> None:
+def print_statistics(attributes_by_group: dict[tuple[str, str, str, bool, bool, bool], set[str]]) -> None:
     """
     Print statistics about the attributes.
 
@@ -135,9 +136,9 @@ def print_statistics(attributes_by_group: dict[tuple[str, str, bool, bool, bool]
     total_patients = len(all_patients)
 
     # Count by modifiers
-    negated_count = sum(1 for (_, _, negated, _, _) in attributes_by_group.keys() if negated)
-    uncertain_count = sum(1 for (_, _, _, uncertain, _) in attributes_by_group.keys() if uncertain)
-    historic_count = sum(1 for (_, _, _, _, historic) in attributes_by_group.keys() if historic)
+    negated_count = sum(1 for (_, _, _, negated, _, _) in attributes_by_group.keys() if negated)
+    uncertain_count = sum(1 for (_, _, _, _, uncertain, _) in attributes_by_group.keys() if uncertain)
+    historic_count = sum(1 for (_, _, _, _, _, historic) in attributes_by_group.keys() if historic)
 
     # Find most common attributes
     most_common = sorted(
@@ -159,7 +160,7 @@ def print_statistics(attributes_by_group: dict[tuple[str, str, bool, bool, bool]
     print("TOP 10 MOST COMMON ATTRIBUTES (by number of patients)")
     print("="*150 + "\n")
 
-    for i, ((attr_name, class_uri, negated, uncertain, historic), patient_ids) in enumerate(most_common, 1):
+    for i, ((attr_name, class_uri, value, negated, uncertain, historic), patient_ids) in enumerate(most_common, 1):
         modifiers = []
         if negated:
             modifiers.append("NEGATED")
@@ -169,7 +170,7 @@ def print_statistics(attributes_by_group: dict[tuple[str, str, bool, bool, bool]
             modifiers.append("HISTORIC")
         modifiers_str = "|".join(modifiers) if modifiers else "NONE"
 
-        print(f"{i:2}. Name: {attr_name:30} | classUri: {class_uri:40} | {modifiers_str:30} | {len(patient_ids):3} patients")
+        print(f"{i:2}. Name: {attr_name:30} | classUri: {class_uri:40} | value: {value:20} | {modifiers_str:30} | {len(patient_ids):3} patients")
 
 
 def main():

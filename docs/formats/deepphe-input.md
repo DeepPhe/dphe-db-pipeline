@@ -188,9 +188,9 @@ Structure notes:
 - An attribute is `{name, id, values[]}`. The `name` (for example `Location`, `Laterality`,
   `Quadrant`, `Clockface`, `Topography, major`) becomes `attribute_name` in
   `attributes_by_group`.
-- Each entry in `values[]` carries its own `classUri` and modifier flags. **The `value`
-  string itself is deliberately ignored** by grouping — only `classUri` is used, because the
-  same concept can surface under several free-text values.
+- Each entry in `values[]` carries its own `classUri`, `value` and modifier flags. `value` is
+  kept in `extracted_attributes` and is part of the `attributes_by_group` key: DeepPhe's `value`
+  for the attribute value, verbatim; `''` when DeepPhe gives none.
 - `conceptIds` reference `concepts[].id` in `_Concepts.json`.
 
 ## `<patient_id>_<timestamp>_D_<n>_Doc.json` — document records

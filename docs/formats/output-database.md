@@ -56,7 +56,7 @@ Stage 3 writes bitmap-backed tables in the `deepphe` schema:
 | Table | Key columns |
 |---|---|
 | `deepphe.concepts_by_group` | `dphegroup`, `classuri`, `negated` |
-| `deepphe.attributes_by_group` | `attribute_name`, `classuri`, `negated`, `uncertain`, `historic` |
+| `deepphe.attributes_by_group` | `attribute_name`, `classuri`, `value`, `negated`, `uncertain`, `historic` |
 | `deepphe.cancers_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.tumors_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.lookup_gender_by_group` | `gender` |
@@ -64,6 +64,8 @@ Stage 3 writes bitmap-backed tables in the `deepphe` schema:
 | `deepphe.lookup_ethnicity_by_group` | `ethnicity` |
 | `deepphe.lookup_age_at_dx_by_group` | `age_at_dx` |
 | `deepphe.lookup_cancers_by_group` | `cancer` |
+
+`attributes_by_group.value`: DeepPhe's `value` for the attribute value, verbatim; `''` when DeepPhe gives none.
 
 Each grouped table stores `num_patients` plus a `patient_bitmap bytea` value.
 `deepphe.patient_id_mapping` maps bitmap sequential IDs back to original patient IDs.

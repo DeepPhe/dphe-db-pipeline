@@ -470,6 +470,7 @@ class CancerDataExtractor:
                 'attribute_name': attr_name,
                 'attribute_id': attr_id,
                 'classUri': value_obj.get('classUri', ''),
+                'value': '' if value_obj.get('value') is None else value_obj['value'],
                 'value_id': value_obj.get('id', ''),
                 'negated': value_obj.get('negated', False),
                 'uncertain': value_obj.get('uncertain', False),
