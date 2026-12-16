@@ -43,7 +43,7 @@ def test_later_run_wins_and_reverse(tmp_path: Path, pg_database_url: str) -> Non
     a = make_run(tmp_path, "a", [P1, P2], doc_date="202601010101")
     b = make_run(tmp_path, "b", [P2, P3], doc_date="202602020202")
     # make run b's content for P2 differ
-    zb = next((b / "output").rglob("json_000000001.json.zip"))
+    zb = b / "output" / "1_000" / "json_000000001.json.zip"  # not the same-named decoy
     _write_zip(zb, [(f"{P2}_Cancers.json", b'{"from":"b"}')])
     _load(pg_database_url, [a, b])
     assert _cancers(_files(pg_database_url), P2) == b'{"from":"b"}'
