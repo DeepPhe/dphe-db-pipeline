@@ -184,7 +184,8 @@ Structure notes:
 - Cancers and tumors share the same modifier fields: `classUri`, `negated`, `uncertain`,
   `historic`, `confidence`, `conceptIds`.
 - `attributes[]` appears at **both** the cancer and tumor level. The extractor records which
-  level each attribute came from in the `level` column of `extracted_attributes`.
+  level each attribute came from in the `level` column of `extracted_attributes`, and `level` is
+  part of the `attributes_by_group` key, so cancer and tumor values are counted separately.
 - An attribute is `{name, id, values[]}`. The `name` (for example `Location`, `Laterality`,
   `Quadrant`, `Clockface`, `Topography, major`) becomes `attribute_name` in
   `attributes_by_group`.

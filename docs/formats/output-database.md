@@ -56,7 +56,7 @@ Stage 3 writes bitmap-backed tables in the `deepphe` schema:
 | Table | Key columns |
 |---|---|
 | `deepphe.concepts_by_group` | `dphegroup`, `classuri`, `negated` |
-| `deepphe.attributes_by_group` | `attribute_name`, `classuri`, `value`, `negated`, `uncertain`, `historic` |
+| `deepphe.attributes_by_group` | `attribute_name`, `level`, `classuri`, `value`, `negated`, `uncertain`, `historic` |
 | `deepphe.cancers_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.tumors_by_group` | `classuri`, `negated`, `uncertain`, `historic` |
 | `deepphe.lookup_gender_by_group` | `gender` |
@@ -64,6 +64,11 @@ Stage 3 writes bitmap-backed tables in the `deepphe` schema:
 | `deepphe.lookup_ethnicity_by_group` | `ethnicity` |
 | `deepphe.lookup_age_at_dx_by_group` | `age_at_dx` |
 | `deepphe.lookup_cancers_by_group` | `cancer` |
+
+`attributes_by_group.level`: `cancer` when DeepPhe gives the value to a cancer, `tumor` when it gives it to
+one of the cancer's tumors. A value given to both has a row for each, and a patient can be in both rows, so
+adding up `num_patients` over levels counts that patient twice. Databases built before this column was added
+do not say which one a value came from; reload them from DeepPhe's output to get it.
 
 `attributes_by_group.value`: DeepPhe's `value` for the attribute value, verbatim; `''` when DeepPhe gives none.
 
