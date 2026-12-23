@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for keeping attribute `value` verbatim across the pipeline."""
+"""Regression tests for keeping attribute `value` and `level` across the pipeline."""
 
 import csv
 import importlib.util
@@ -34,6 +34,7 @@ def test_parse_attributes_groups_by_value(tmp_path):
             fieldnames=[
                 "patient_id",
                 "attribute_name",
+                "level",
                 "value",
                 "classUri",
                 "negated",
@@ -46,6 +47,7 @@ def test_parse_attributes_groups_by_value(tmp_path):
             {
                 "patient_id": "p1",
                 "attribute_name": "Course",
+                "level": "cancer",
                 "value": "",
                 "classUri": "BulkyDisease",
                 "negated": "False",
@@ -57,6 +59,7 @@ def test_parse_attributes_groups_by_value(tmp_path):
             {
                 "patient_id": "p2",
                 "attribute_name": "Course",
+                "level": "cancer",
                 "value": "Bulky Disease",
                 "classUri": "BulkyDisease",
                 "negated": "False",
@@ -68,8 +71,8 @@ def test_parse_attributes_groups_by_value(tmp_path):
     grouped = parser_module.parse_attributes_csv_files(tmp_path)
 
     assert grouped == {
-        ("Course", "BulkyDisease", "", False, False, False): {"p1"},
-        ("Course", "BulkyDisease", "Bulky Disease", False, False, False): {"p2"},
+        ("Course", "cancer", "BulkyDisease", "", False, False, False): {"p1"},
+        ("Course", "cancer", "BulkyDisease", "Bulky Disease", False, False, False): {"p2"},
     }
 
     grouped_csv = tmp_path / "attributes_by_group.csv"
@@ -77,8 +80,48 @@ def test_parse_attributes_groups_by_value(tmp_path):
     with open(grouped_csv, encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames is not None
-        assert reader.fieldnames[:3] == ["attribute_name", "classUri", "value"]
+        assert reader.fieldnames[:4] == ["attribute_name", "level", "classUri", "value"]
         assert [row["value"] for row in reader] == ["", "Bulky Disease"]
+
+
+def _write_grade_rows(path: Path, levels_by_patient: list[tuple[str, str]]) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            ["patient_id", "level", "attribute_name", "classUri", "value"]
+            + ["negated", "uncertain", "historic"]
+        )
+        for patient_id, level in levels_by_patient:
+            writer.writerow([patient_id, level, "Grade", "Grade3", "G3", "False", "False", "False"])
+
+
+def test_parse_attributes_keeps_cancer_and_tumor_values_apart(tmp_path):
+    """The same value given to a cancer and to a tumor is two groups, each with its own patients."""
+    parser_module = _load_module(
+        "src/dphe_db_pipeline/extractor/parsers/parse_attributes_by_group.py",
+        "parse_attributes_by_group_for_level_test",
+    )
+    _write_grade_rows(
+        tmp_path / "extracted_attributes_1.csv",
+        [("p1", "cancer"), ("p1", "tumor"), ("p2", "cancer"), ("p3", "tumor"), ("p3", "tumor")],
+    )
+
+    assert parser_module.parse_attributes_csv_files(tmp_path) == {
+        ("Grade", "cancer", "Grade3", "G3", False, False, False): {"p1", "p2"},
+        ("Grade", "tumor", "Grade3", "G3", False, False, False): {"p1", "p3"},
+    }
+
+
+@pytest.mark.parametrize("level", ["", "Tumor", "lesion"])
+def test_parse_attributes_refuses_an_unknown_level(tmp_path, level):
+    parser_module = _load_module(
+        "src/dphe_db_pipeline/extractor/parsers/parse_attributes_by_group.py",
+        "parse_attributes_by_group_for_bad_level_test",
+    )
+    _write_grade_rows(tmp_path / "extracted_attributes_1.csv", [("p1", level)])
+
+    with pytest.raises(ValueError, match="level must be one of cancer, tumor"):
+        parser_module.parse_attributes_csv_files(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -154,6 +197,7 @@ def test_importer_attributes_table_keeps_value(tmp_path, pg_database_url: str):
             handle,
             fieldnames=[
                 "attribute_name",
+                "level",
                 "classUri",
                 "value",
                 "negated",
@@ -168,6 +212,7 @@ def test_importer_attributes_table_keeps_value(tmp_path, pg_database_url: str):
             writer.writerow(
                 {
                     "attribute_name": "Course",
+                    "level": "tumor",
                     "classUri": "BulkyDisease",
                     "value": value,
                     "negated": "False",
@@ -199,12 +244,12 @@ def test_importer_attributes_table_keeps_value(tmp_path, pg_database_url: str):
         assert columns.index("value") == columns.index("classuri") + 1
 
         rows = cursor.execute(
-            "SELECT attribute_name, classUri, value, num_patients "
+            "SELECT attribute_name, level, classUri, value, num_patients "
             "FROM deepphe.attributes_by_group ORDER BY id"
         ).fetchall()
         assert rows == [
-            ("Course", "BulkyDisease", "Positive", 1),
-            ("Course", "BulkyDisease", "", 1),
+            ("Course", "tumor", "BulkyDisease", "Positive", 1),
+            ("Course", "tumor", "BulkyDisease", "", 1),
         ]
     finally:
         importer.disconnect()
@@ -220,7 +265,7 @@ def test_importer_creates_empty_attributes_table_when_csv_has_no_rows(
     )
     csv_path = tmp_path / "attributes_by_group.csv"
     csv_path.write_text(
-        "attribute_name,classUri,value,negated,uncertain,historic,num_patients,patient_ids\n",
+        "attribute_name,level,classUri,value,negated,uncertain,historic,num_patients,patient_ids\n",
         encoding="utf-8",
     )
 
